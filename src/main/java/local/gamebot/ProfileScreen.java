@@ -50,6 +50,7 @@ final class ProfileScreen extends Screen {
     private void text(DrawContext d, String s, int x, int y, int color) { d.drawTextWithShadow(textRenderer, s, x, y, color); }
     private void button(DrawContext d, String s, int x, int y, int w, boolean selected) {
         d.fill(x, y, x + w, y + 20, selected ? 0xFF28675F : DARK);
+        d.fill(x, y + 18, x + w, y + 20, selected ? TEAL : PANEL);
         text(d, s, x + 5, y + 6, selected ? TEAL : WHITE);
     }
     private String value(int i) {
@@ -59,7 +60,7 @@ final class ProfileScreen extends Screen {
     @Override public void render(DrawContext d, int mouseX, int mouseY, float delta) {
         int l = left(), r = right();
         d.fill(0, 0, width, height, BG); d.fill(0, 0, width, 3, TEAL);
-        text(d, localRequest == null ? "BotLearn" : "Local", l, 10, TEAL);
+        text(d, localRequest == null ? "BotLearn  /  Profiles" : "Local  /  Profiles", l, 10, TEAL);
         button(d, "Profiles", r - (localRequest == null ? 204 : 144), 7, 70, page == 0);
         button(d, "Settings", r - (localRequest == null ? 134 : 70), 7, 70, page == 1);
         if (localRequest == null) button(d, "Skills", r - 64, 7, 64, page == 2);
@@ -75,6 +76,7 @@ final class ProfileScreen extends Screen {
             for (String id : data.names()) {
                 boolean active = id.equals(data.active());
                 d.fill(l, y, r, y + 22, PANEL);
+                d.fill(l, y + 21, r, y + 22, DARK);
                 if (active) d.fill(l, y, l + 3, y + 22, TEAL);
                 text(d, id, l + 9, y + 7, active ? TEAL : WHITE);
                 button(d, active ? "Active" : "Select", r - 59, y + 1, 57, active);
@@ -101,12 +103,15 @@ final class ProfileScreen extends Screen {
             button(d, "Reload", r - 145, height - 45, 70, false);
         } else {
             int stage = Math.max(0, Math.min(3, data.stage()));
+            d.fill(l, 52, r, 85, PANEL);
+            d.fill(l, 52, l + 2, 85, TEAL);
             text(d, "Curriculum  /  " + Curriculum.STAGES[stage], l + 4, 56, TEAL);
             text(d, data.rounds() + " rounds  ·  " + percent(data.wins()) + " learner wins", l + 4, 72, MUTED);
             String[] names = {"Aim on target", "Useful range", "Charged hits / swings"};
             double[] scores = {data.aimScore(), data.moveScore(), data.timingScore()};
             for (int i = 0; i < 3; i++) {
                 int y = 93 + i * 27;
+                d.fill(l, y - 2, r, y + 22, PANEL);
                 text(d, names[i] + "  " + percent(scores[i]), l + 4, y, WHITE);
                 d.fill(l + 4, y + 12, r - 4, y + 16, DARK);
                 d.fill(l + 4, y + 12, l + 4 + (int) ((r - l - 8) * Math.max(0, Math.min(1, scores[i]))), y + 16, TEAL);

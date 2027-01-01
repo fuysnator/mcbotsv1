@@ -285,20 +285,27 @@ public final class TabularAgent {
         indices.sort(Comparator.<Integer>comparingDouble(i -> row[i]).reversed());
         String[] labels = new String[DecisionPayload.BARS];
         float[] scores = new float[DecisionPayload.BARS];
+        int[] outputIds = new int[DecisionPayload.BARS];
+        java.util.Arrays.fill(outputIds, -1);
         for (int i = 0; i < labels.length; i++) {
             if (i >= indices.size()) { labels[i] = "—"; continue; }
             int index = indices.get(i);
+            outputIds[i] = index;
             labels[i] = label(ACTIONS.get(index));
             scores[i] = (float) row[index];
         }
-        return new DecisionPayload(label(ACTIONS.get(selected)), state, reward, (float) epsilon(), decisions, labels, scores);
+        NetworkView network = neuralEnabled && state.startsWith("DUEL,") ? neural.view(state, outputIds, labels) : null;
+        return new DecisionPayload(label(ACTIONS.get(selected)), state, reward, (float) epsilon(), decisions, labels, scores, network, null);
     }
 
-    public DecisionPayload describePair(String state, int head, int body, float reward, boolean[] allowed) {
-        DecisionPayload result = describe(state, body, reward, true, allowed);
+    public DecisionPayload describePair(String state, int head, int body, float reward, boolean[] headAllowed, boolean[] bodyAllowed) {
+        DecisionPayload result = describe(state, body, reward, true, bodyAllowed);
+        String headState = state.endsWith(",B2") ? state.substring(0, state.length() - 3) + ",H2" : state;
+        NetworkView lookNetwork = neuralEnabled ? describe(headState, head, reward, true, headAllowed).network() : null;
         Action look = ACTIONS.get(head);
         String label = "Look " + (int) look.yaw() + "/" + (int) look.pitch() + " + " + label(ACTIONS.get(body));
-        return new DecisionPayload(label, result.state(), reward, result.epsilon(), result.steps(), result.labels(), result.values());
+        return new DecisionPayload(label, result.state(), reward, result.epsilon(), result.steps(), result.labels(), result.values(),
+            result.network(), lookNetwork);
     }
 
     private static String label(Action a) {

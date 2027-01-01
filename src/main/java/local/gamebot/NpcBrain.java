@@ -238,7 +238,8 @@ public final class NpcBrain {
         }
         if (!running) return null;
         return describe && (choicesTotal - DuelTiming.DECISIONS_PER_TICK) % 8 == 0
-            ? modelOwner.agent.describePair(previousState, headIndex, actionIndex, (float) lastReward, masks.body()) : null;
+            ? drill >= 0 ? null : (frozen == null ? modelOwner.agent : frozen)
+                .describePair(previousState, headIndex, actionIndex, (float) lastReward, masks.head(), masks.body()) : null;
     }
 
     private void apply(ArenaNpc bot, TabularAgent.Action action, int yawUnits, int pitchUnits) {

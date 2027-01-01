@@ -91,10 +91,12 @@ public final class GameBotClient implements ClientModInitializer {
     private Observation previous;
     private KeyBinding stopKey;
     private KeyBinding statsKey;
+    private KeyBinding decisionKey;
     private SelfPlayStatsPayload selfPlayStats;
     private SelfPlayHistoryPayload selfPlayHistory;
     private boolean openStatsRequested;
     private boolean openProfilesRequested;
+    private boolean openDecisionsRequested;
 
     @Override
     public void onInitializeClient() {
@@ -119,6 +121,9 @@ public final class GameBotClient implements ClientModInitializer {
             controlsCategory));
         statsKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
             "key.gamebot.selfplay_stats", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_O,
+            controlsCategory));
+        decisionKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+            "key.gamebot.decisions", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F9,
             controlsCategory));
         ClientPlayNetworking.registerGlobalReceiver(SelfPlayStatsPayload.ID, (payload, context) -> {
             selfPlayStats = payload;
@@ -217,7 +222,10 @@ public final class GameBotClient implements ClientModInitializer {
                 .then(literal("hud")
                     .then(literal("on").executes(context -> localHud(MinecraftClient.getInstance(), true)))
                     .then(literal("off").executes(context -> localHud(MinecraftClient.getInstance(), false))))
-                .then(literal("decisions").executes(context -> localHud(MinecraftClient.getInstance(), !localHud)))
+                .then(literal("decisions").executes(context -> localHud(MinecraftClient.getInstance(), !localHud))
+                    .then(literal("view").executes(context -> {
+                        openDecisionsRequested = true; return 1;
+                    })))
                 .then(literal("go").then(argument("x", IntegerArgumentType.integer())
                     .then(argument("z", IntegerArgumentType.integer()).executes(context -> {
                         MinecraftClient client = MinecraftClient.getInstance();
@@ -382,6 +390,12 @@ public final class GameBotClient implements ClientModInitializer {
         return 1;
     }
 
+    private void openDecisionScreen(MinecraftClient client) {
+        if (client.world == null || client.currentScreen != null) return;
+        if (!hud.enabled()) hud.enable(true);
+        client.setScreen(new DecisionScreen(hud, decisionKey));
+    }
+
     private boolean start(MinecraftClient client, Mode next, String name) {
         if (client.player == null || client.world == null) return false;
         if ((next == Mode.DUEL || next == Mode.FOLLOW) &&
@@ -485,6 +499,11 @@ public final class GameBotClient implements ClientModInitializer {
             else say(client, "Local profiles are unavailable. Check the log.");
         }
         while (stopKey.wasPressed()) userStop(client);
+        while (decisionKey.wasPressed()) openDecisionsRequested = true;
+        if (openDecisionsRequested && client.world != null && client.currentScreen == null) {
+            openDecisionsRequested = false;
+            openDecisionScreen(client);
+        }
         while (statsKey.wasPressed()) {
             if (client.world != null && client.currentScreen == null) openStatsRequested = true;
         }
@@ -553,7 +572,7 @@ public final class GameBotClient implements ClientModInitializer {
             var look = masks == null ? action : TabularAgent.ACTIONS.get(headIndex);
             if (hud.enabled() && combatTick % 4 == 0)
                 hud.accept(masks == null ? agent.describe(previousState, actionIndex, (float) lastReward, false)
-                    : agent.describePair(previousState, headIndex, actionIndex, (float) lastReward, masks.body()));
+                    : agent.describePair(previousState, headIndex, actionIndex, (float) lastReward, masks.head(), masks.body()));
             boolean spyglass = client.options.getPerspective().isFirstPerson()
                 && client.player.isUsingSpyglass();
             mouseScale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);

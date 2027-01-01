@@ -1,5 +1,6 @@
 {
   "key.gamebot.stop": "Stop Game Bot",
   "key.gamebot.selfplay_stats": "Self-play statistics",
+  "key.gamebot.decisions": "Decision inspector",
   "key.category.gamebot.controls": "Game Bot"
 }

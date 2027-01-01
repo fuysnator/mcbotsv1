@@ -31,6 +31,14 @@ final class TrainingUpgradeTest {
 
         var net = new NeuralValue(); String state = "DUEL,3,1,2,H2";
         float initial = net.predict(state)[0];
+        var view = net.view(state, new int[] {0, 1, 2, 3}, new String[] {"A", "B", "C", "D"});
+        if (view.inputs().length != NetworkView.INPUTS || view.hiddenIds().length != NetworkView.HIDDEN
+            || view.inputLinks().length != NetworkView.INPUTS * NetworkView.HIDDEN
+            || view.outputLinks().length != NetworkView.HIDDEN * NetworkView.OUTPUTS
+            || Math.abs(view.outputValues()[0] - initial) > 1e-6)
+            throw new AssertionError("Network inspector snapshot");
+        var hiddenIds = java.util.Arrays.stream(view.hiddenIds()).distinct().count();
+        if (hiddenIds != NetworkView.HIDDEN) throw new AssertionError("Duplicate hidden neurons");
         for (int i = 0; i < 500; i++) net.learn(state, 0, 2, state, true, null, 1, .98);
         if (net.predict(state)[0] <= initial + .3f) throw new AssertionError("Neural learning");
         var dir = Files.createTempDirectory("botlearn-upgrades-test");

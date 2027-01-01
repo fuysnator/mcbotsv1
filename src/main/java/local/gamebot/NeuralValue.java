@@ -5,6 +5,8 @@ import java.nio.file.*;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Random;
+import java.util.Comparator;
+import java.util.stream.IntStream;
 
 /** Small online action-value network with a lagged target network. */
 final class NeuralValue {
@@ -59,6 +61,55 @@ final class NeuralValue {
         float[] h = hidden(state, input), q = new float[actions];
         for (int a = 0; a < actions; a++) q[a] = value(h, output[a]);
         return q;
+    }
+
+    /** Select a small, reproducible slice of the actual forward pass for display. */
+    NetworkView view(String state, int[] actionIds, String[] actionLabels) {
+        float[] x = features(state), h = hidden(state, input);
+        int[] hiddenIds = IntStream.range(0, HIDDEN).boxed()
+            .sorted(Comparator.<Integer>comparingDouble(j -> {
+                double importance = 0;
+                for (int a : actionIds) if (a >= 0) importance += Math.abs(h[j] * output[a][j]);
+                return importance;
+            }).reversed().thenComparingInt(j -> j))
+            .limit(NetworkView.HIDDEN).mapToInt(Integer::intValue).toArray();
+        int[] inputIds = IntStream.range(0, INPUT).boxed()
+            .sorted(Comparator.<Integer>comparingDouble(i -> {
+                double importance = 0;
+                for (int j : hiddenIds) importance += Math.abs(x[i] * input[j][i]);
+                return importance;
+            }).reversed().thenComparingInt(i -> i))
+            .limit(NetworkView.INPUTS).mapToInt(Integer::intValue).toArray();
+        String[] names = new String[NetworkView.INPUTS];
+        float[] inputValues = new float[NetworkView.INPUTS], hiddenValues = new float[NetworkView.HIDDEN];
+        float[] inputLinks = new float[NetworkView.INPUTS * NetworkView.HIDDEN];
+        float[] outputLinks = new float[NetworkView.HIDDEN * NetworkView.OUTPUTS];
+        float[] outputValues = new float[NetworkView.OUTPUTS];
+        for (int i = 0; i < inputIds.length; i++) {
+            names[i] = featureName(inputIds[i]);
+            inputValues[i] = x[inputIds[i]];
+            for (int j = 0; j < hiddenIds.length; j++)
+                inputLinks[i * NetworkView.HIDDEN + j] = x[inputIds[i]] * input[hiddenIds[j]][inputIds[i]];
+        }
+        for (int j = 0; j < hiddenIds.length; j++) {
+            hiddenValues[j] = h[hiddenIds[j]];
+            for (int a = 0; a < actionIds.length; a++)
+                if (actionIds[a] >= 0) outputLinks[j * NetworkView.OUTPUTS + a] = h[hiddenIds[j]] * output[actionIds[a]][hiddenIds[j]];
+        }
+        for (int a = 0; a < actionIds.length; a++)
+            if (actionIds[a] >= 0) outputValues[a] = value(h, output[actionIds[a]]);
+        return new NetworkView(names, inputValues, hiddenIds, hiddenValues, actionLabels.clone(),
+            outputValues, inputLinks, outputLinks);
+    }
+
+    private static String featureName(int index) {
+        return switch (index) {
+            case 1 -> "Bearing"; case 2 -> "Height"; case 3 -> "Range";
+            case 4 -> "Obstacle"; case 5 -> "Ground"; case 6 -> "Health";
+            case 7 -> "Charge"; case 8 -> "Air"; case 10 -> "Aim";
+            case 12 -> "Yaw error"; case 14 -> "Pitch error";
+            default -> index >= 48 ? "Mix " + (index - 48) : "State " + index;
+        };
     }
     double learn(String state, int action, double reward, String next, boolean terminal, boolean[] allowed, double weight, double gamma) {
         float[] h = hidden(state, input), x = features(state);

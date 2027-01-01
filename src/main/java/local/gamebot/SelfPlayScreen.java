@@ -129,6 +129,7 @@ final class SelfPlayScreen extends Screen {
 
     private void card(DrawContext d, SelfPlayStatsPayload.Row a, int left, int right, int y) {
         d.fill(left, y, right, y + CARD - 5, 0xFF1B2531);
+        d.fill(left, y + CARD - 6, right, y + CARD - 5, 0xFF354454);
         int status = a.enabled() ? 0xFF52C7B8 : 0xFF77818C;
         d.fill(left, y, left + 3, y + CARD - 5, status);
         String phase = !a.enabled() ? "stopped" : a.resetting() ? "resetting" : "fighting";

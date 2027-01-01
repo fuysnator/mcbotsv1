@@ -2,13 +2,13 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.20.0 mod JAR](dist/minecraft-game-bot-1.20.0.jar) can be installed directly.
+The included [1.21.0 mod JAR](dist/minecraft-game-bot-1.21.0.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.20.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.21.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
 
 ## Recent training improvements
 
@@ -148,7 +148,9 @@ If an older world has a saved player name, update it with `/botlearn player name
 | `/botlearn hud on` / `off` | Set your HUD visibility. |
 | `/botlearn rounds` | Show completed rounds and bot wins. |
 
-The HUD shows the selected action, recent action colors, reward history, exploration rate, and the highest-valued actions for the current state. Gold indicates an attack, blue a look or turn, teal other movement, and gray idle. Use `/botlearn stop` to stop the NPC arena.
+The Decisions HUD shows the selected action, reward history, exploration rate, and a compact network diagram when neural mode is enabled. Press **F9** or run `/gamebot decisions view` for the expanded inspector. Switch between Body and Look to inspect each decision. Hover over a node to see its value. Green and pink links indicate positive and negative contributions, with stronger links drawn brighter. The diagram shows a selected slice of the 64-input, 24-hidden-unit network and four candidate outputs. Output values in the network are raw network predictions, before any temporary tabular prior.
+
+Enable **Neural** in the profile Settings tab to see network activations. Tabular decisions show action values instead. For a server NPC, enable the HUD with `/botlearn hud on` and install the matching mod on both sides. Local player control pauses while a menu is open, so the inspector shows its last snapshot until you close it. Server NPC snapshots can continue updating while the inspector is open. Use `/botlearn stop` to stop the NPC arena.
 
 ## Optional terrain reset
 
