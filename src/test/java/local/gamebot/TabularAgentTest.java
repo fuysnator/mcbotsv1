@@ -71,6 +71,10 @@ public final class TabularAgentTest {
         if (CombatRewards.bonus(2.0, 1.0F) != 2) throw new AssertionError("Charge bonus");
         if (CombatRewards.bonus(3.1, 0.98F) != 0) throw new AssertionError("No bonus outside thresholds");
         if (CombatRewards.bonus(3.0, 1.0F, true) != 10) throw new AssertionError("Critical hit bonus");
+        if (CombatRewards.sprintBonus(true, 1.0F) != 3 || CombatRewards.sprintBonus(true, 0.99F) != 3
+            || CombatRewards.sprintBonus(false, 1.0F) != 0 || CombatRewards.sprintBonus(true, 0.98F) != 0
+            || CombatRewards.sprintBonus(true, Float.NaN) != 0)
+            throw new AssertionError("Sprint hit bonus");
         var cycle = new SwordCycle();
         if (cycle.step(2.4, 1, 4) >= 0) throw new AssertionError("Close-range penalty");
         cycle.step(2.8, 1, 4);

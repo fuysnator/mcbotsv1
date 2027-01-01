@@ -17,6 +17,7 @@ import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.mob.HostileEntity;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.text.Text;
@@ -46,9 +47,10 @@ public final class GameBotClient implements ClientModInitializer {
                                float targetHealth, float health, double x, double z,
                                double combatRange, float charge, int bearing, DuelAim.Sample aim, boolean sprinting) {}
     private record HitSample(LivingEntity target, float health, double distance, float charge,
-                             boolean critical, double aimError, long tick) {}
+                             boolean critical, boolean sprinting, double aimError, long tick) {}
 
     private static final int STEP_TICKS = DuelTiming.STEP_TICKS;
+    private static final double NEAREST_DUEL_RANGE = 64.0;
     private TabularAgent agent = new TabularAgent(new Random());
     private final DecisionHud hud = new DecisionHud();
     private final ControlSmoother smoother = new ControlSmoother();
@@ -95,6 +97,7 @@ public final class GameBotClient implements ClientModInitializer {
     private KeyBinding stopKey;
     private KeyBinding statsKey;
     private KeyBinding decisionKey;
+    private KeyBinding duelNearestKey;
     private SelfPlayStatsPayload selfPlayStats;
     private SelfPlayHistoryPayload selfPlayHistory;
     private boolean openStatsRequested;
@@ -127,6 +130,9 @@ public final class GameBotClient implements ClientModInitializer {
             controlsCategory));
         decisionKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
             "key.gamebot.decisions", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F9,
+            controlsCategory));
+        duelNearestKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+            "key.gamebot.duel_nearest", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_K,
             controlsCategory));
         ClientPlayNetworking.registerGlobalReceiver(SelfPlayStatsPayload.ID, (payload, context) -> {
             selfPlayStats = payload;
@@ -161,7 +167,7 @@ public final class GameBotClient implements ClientModInitializer {
                     float charge = player.getAttackCooldownProgress(0.5F);
                     boolean critical = charge > 0.9F && criticalMovement(player);
                     pendingHits.addLast(new HitSample(target, target.getHealth(),
-                        player.getEyePos().distanceTo(ray.getPos()), charge, critical,
+                        player.getEyePos().distanceTo(ray.getPos()), charge, critical, player.isSprinting(),
                         DuelSight.optimalError(player, target,
                             aimAnchor.sample(target.getUuid(), world.getTime(), !target.isOnGround())), combatTick));
                     while (pendingHits.size() > 8) pendingHits.removeFirst();
@@ -255,6 +261,27 @@ public final class GameBotClient implements ClientModInitializer {
             hud.clear();
             hud.enable(localHud);
         }
+    }
+
+    private void startNearestDuel(MinecraftClient client) {
+        var player = client.player;
+        if (player == null || client.world == null) return;
+        PlayerEntity target = null;
+        double best = NEAREST_DUEL_RANGE;
+        for (Entity entity : client.world.getEntities()) {
+            if (!(entity instanceof PlayerEntity candidate) || candidate == player
+                || !candidate.isAlive() || candidate.isSpectator()) continue;
+            double distance = player.distanceTo(candidate);
+            if (distance > best) continue;
+            if (distance == best && target != null && !player.canSee(candidate)) continue;
+            best = distance;
+            target = candidate;
+        }
+        if (target == null) {
+            say(client, "No player, bot or NPC within " + (int) NEAREST_DUEL_RANGE + " blocks.");
+            return;
+        }
+        startLocal(client, Mode.DUEL, target.getName().getString());
     }
 
     private void loadLearningSettings() {
@@ -514,6 +541,7 @@ public final class GameBotClient implements ClientModInitializer {
             else say(client, "Local profiles are unavailable. Check the log.");
         }
         while (stopKey.wasPressed()) userStop(client);
+        while (duelNearestKey.wasPressed()) startNearestDuel(client);
         while (decisionKey.wasPressed()) openDecisionsRequested = true;
         if (openDecisionsRequested && client.world != null && client.currentScreen == null) {
             openDecisionsRequested = false;
@@ -796,7 +824,8 @@ public final class GameBotClient implements ClientModInitializer {
         for (HitSample hit : pendingHits) {
             if (hit.target().getHealth() < hit.health()) {
                 hitBonuses += 1.0 + CombatRewards.bonus(hit.distance(), hit.charge(), hit.critical())
-                    + CombatRewards.precisionBonus(hit.aimError());
+                    + CombatRewards.precisionBonus(hit.aimError())
+                    + CombatRewards.sprintBonus(hit.sprinting(), hit.charge());
                 swordCycle.hit();
                 pendingHits.clear();
                 return;

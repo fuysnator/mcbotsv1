@@ -2,5 +2,6 @@
   "key.gamebot.stop": "Stop Game Bot",
   "key.gamebot.selfplay_stats": "Self-play statistics",
   "key.gamebot.decisions": "Decision inspector",
+  "key.gamebot.duel_nearest": "Duel nearest player, bot or NPC",
   "key.category.gamebot.controls": "Game Bot"
 }

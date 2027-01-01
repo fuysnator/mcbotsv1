@@ -22,4 +22,9 @@ public final class CombatRewards {
         return (reach ? 2 : 0) + (full ? 2 : 0) + (reach && full ? 2 : 0)
             + (critical && charge > 0.9F ? 4 : 0);
     }
+
+    /** Maximum-knockback sprint attack: full charge while sprinting at the swing. */
+    public static double sprintBonus(boolean sprinting, float charge) {
+        return sprinting && fullyCharged(charge) ? 3 : 0;
+    }
 }
