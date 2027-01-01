@@ -53,6 +53,7 @@ public final class GameBotClient implements ClientModInitializer {
     private final DecisionHud hud = new DecisionHud();
     private final ControlSmoother smoother = new ControlSmoother();
     private final DuelAim.Assist aimCorrection = new DuelAim.Assist();
+    private final AimAnchor aimAnchor = new AimAnchor();
     private final OpponentMemory memory = new OpponentMemory();
     private final DuelReturns returns = new DuelReturns();
     private TabularAgent.Action appliedAction;
@@ -160,7 +161,8 @@ public final class GameBotClient implements ClientModInitializer {
                     boolean critical = charge > 0.9F && criticalMovement(player);
                     pendingHits.addLast(new HitSample(target, target.getHealth(),
                         player.getEyePos().distanceTo(ray.getPos()), charge, critical,
-                        DuelSight.optimalError(player, target), combatTick));
+                        DuelSight.optimalError(player, target,
+                            aimAnchor.sample(target.getUuid(), world.getTime(), !target.isOnGround())), combatTick));
                     while (pendingHits.size() > 8) pendingHits.removeFirst();
                 }
             }
@@ -342,7 +344,7 @@ public final class GameBotClient implements ClientModInitializer {
                     model = profiles.model(id); agent = replacement; canSave = true;
                     applyLocalProfileSettings(settings);
                     previous = null; returns.clear(); pendingHits.clear(); hitBonuses = 0;
-                    smoother.reset(); aimCorrection.reset(); swordCycle.reset(); duelPolicy.reset(); stepTicks = 0;
+                    smoother.reset(); aimCorrection.reset(); aimAnchor.reset(); swordCycle.reset(); duelPolicy.reset(); stepTicks = 0;
                 }
                 message = "Active profile: " + id;
             } else if (request.action().equals("apply")) {
@@ -445,6 +447,7 @@ public final class GameBotClient implements ClientModInitializer {
     private void stop(MinecraftClient client, boolean announce) {
         smoother.reset();
         aimCorrection.reset();
+        aimAnchor.reset();
         memory.reset();
         if (previous != null && client.player != null && client.world != null) {
             Observation current = observe(client);
@@ -649,8 +652,10 @@ public final class GameBotClient implements ClientModInitializer {
             }
         }
         if (mode == Mode.DUEL && target != null) memory.observe(target.getUuid(), client.world.getTime(), target.getX(), target.getZ());
-        else memory.reset();
-        DuelAim.Sample aim = mode == Mode.DUEL && target != null ? DuelSight.sample(player, target, memory.leadX(), memory.leadZ()) : null;
+        else { memory.reset(); aimAnchor.reset(); }
+        DuelAim.Sample aim = mode == Mode.DUEL && target != null
+            ? DuelSight.sample(player, target, memory.leadX(), memory.leadZ(),
+                aimAnchor.sample(target.getUuid(), client.world.getTime(), !target.isOnGround())) : null;
         double dx = 0, dz = 0, dy = 0;
         if (target != null) {
             dx = target.getX() - player.getX();
@@ -713,7 +718,7 @@ public final class GameBotClient implements ClientModInitializer {
 
     private DuelDecisions.Masks duelMasks(Observation o) {
         boolean[] legal = duelPolicy.options(o.bearing, o.combatRange, swordCycle.phase(), o.aim != null && o.aim.aimed());
-        return DuelDecisions.split(legal, Double.isFinite(o.combatRange) && o.bearing != 9);
+        return DuelDecisions.stabilize(DuelDecisions.split(legal, Double.isFinite(o.combatRange) && o.bearing != 9), o.aim);
     }
 
     private static boolean criticalMovement(net.minecraft.entity.player.PlayerEntity player) {

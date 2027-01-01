@@ -143,9 +143,26 @@ public final class TabularAgentTest {
             || CombatRewards.precisionBonus(4) <= 0 || CombatRewards.precisionBonus(Double.NaN) != 0)
             throw new AssertionError("Optimal aim precision bonus");
         var correction = new DuelAim.Assist();
-        var small = new DuelAim.Sample(20, 20, true, 4, 2, 0);
+        var anchor = new AimAnchor();
+        var opponent = java.util.UUID.randomUUID();
+        if (anchor.sample(opponent, 0, false) != AimAnchor.HEAD) throw new AssertionError("Head anchor");
+        double jumping = anchor.sample(opponent, 1, true);
+        if (jumping >= AimAnchor.HEAD || jumping <= AimAnchor.LEGS
+            || anchor.sample(opponent, 1, true) != jumping) throw new AssertionError("Smooth jump anchor");
+        for (int tick = 2; tick < 12; tick++) anchor.sample(opponent, tick, true);
+        if (Math.abs(anchor.sample(opponent, 12, true) - AimAnchor.LEGS) > 1e-6) throw new AssertionError("Leg anchor");
+        var all = new boolean[TabularAgent.ACTIONS.size()]; java.util.Arrays.fill(all, true);
+        var stable = DuelDecisions.stabilize(DuelDecisions.split(all, true), new DuelAim.Sample(0, 0, true));
+        boolean idleLook = false;
+        for (int i = 0; i < stable.head().length; i++) if (stable.head()[i]) {
+            var a = TabularAgent.ACTIONS.get(i);
+            if (a.yaw() != 0 || a.pitch() != 0) throw new AssertionError("Aligned look twitch");
+            idleLook = true;
+        }
+        if (!idleLook) throw new AssertionError("Missing hold action");
+        var small = new DuelAim.Sample(20, 20, true, 4, 4, 0);
         int turns = 0;
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 5; i++) {
             var turn = correction.apply(small, new MouseQuantizer.WholeStep(1, 1), 10);
             turns += turn.yaw();
             if (turn.pitch() != 0) throw new AssertionError("Unexpected pitch correction");
@@ -153,7 +170,7 @@ public final class TabularAgentTest {
         if (turns != 2) throw new AssertionError("Fractional assist correction");
         correction.reset();
         correction.apply(small, new MouseQuantizer.WholeStep(1, 1), 10);
-        var reverseAssist = correction.apply(new DuelAim.Sample(0, 0, true, 4, -2, 0),
+        var reverseAssist = correction.apply(new DuelAim.Sample(0, 0, true, 4, -4, 0),
             new MouseQuantizer.WholeStep(1, 1), 10);
         if (reverseAssist.yaw() != 0) throw new AssertionError("Assist reversal");
         var offPoint = new DuelAim.Sample(2, 0, true, 6);

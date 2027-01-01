@@ -29,6 +29,7 @@ public final class NpcBrain {
     private final DuelPolicy policy = new DuelPolicy();
     private final ControlSmoother smoother = new ControlSmoother();
     private final DuelAim.Assist aimCorrection = new DuelAim.Assist();
+    private final AimAnchor aimAnchor = new AimAnchor();
     private final OpponentMemory memory = new OpponentMemory();
     private final SkillScores skills = new SkillScores();
     private final DuelReturns returns = new DuelReturns();
@@ -108,7 +109,7 @@ public final class NpcBrain {
     public void resetLearningState() {
         previous = null;
         hitReward = lastReward = roundCarrots = 0;
-        cycle.reset(); combo.reset(); policy.reset(); smoother.reset(); aimCorrection.reset(); memory.clear(); returns.clear();
+        cycle.reset(); combo.reset(); policy.reset(); smoother.reset(); aimCorrection.reset(); aimAnchor.reset(); memory.clear(); returns.clear();
     }
 
     public void configureLearning(int replay, int exploration) {
@@ -155,6 +156,7 @@ public final class NpcBrain {
         cycle.reset();
         smoother.reset();
         aimCorrection.reset();
+        aimAnchor.reset();
         memory.clear();
         skills.reset(); drillTick = 0;
         combo.reset();
@@ -180,6 +182,7 @@ public final class NpcBrain {
         running = false;
         smoother.reset();
         aimCorrection.reset();
+        aimAnchor.reset();
         previous = null;
         returns.clear();
         bot.releaseInput();
@@ -203,7 +206,7 @@ public final class NpcBrain {
         if (!running || !bot.isAlive() || target == null || !target.isAlive()
             || bot.getEntityWorld() != target.getEntityWorld()) return null;
         Observation current = observe(bot, target);
-        skills.observe(current.aim != null && current.aim.aimed(), current.range);
+        skills.observe(current.aim != null && current.aim.aimed() && current.aim.optimalError() <= 4, current.range);
         if (previous != null) settle(current, false, 0);
         var masks = masks(current);
         String base = key(current);
@@ -266,7 +269,8 @@ public final class NpcBrain {
         if (block.getType() != HitResult.Type.MISS && eye.distanceTo(block.getPos()) < distance) return false;
         float charge = bot.getAttackCooldownProgress(0.5F);
         boolean crit = charge > 0.9F && critical(bot);
-        double aimError = DuelSight.optimalError(bot, target);
+        double height = aimAnchor.sample(target.getUuid(), bot.getEntityWorld().getTime(), !target.isOnGround());
+        double aimError = DuelSight.optimalError(bot, target, height);
         float before = target.getHealth() + target.getAbsorptionAmount();
         bot.attack(target);
         bot.resetTicksSinceLastAttack();
@@ -304,8 +308,9 @@ public final class NpcBrain {
         int bearing = !visible ? 9 : relative < -60 ? 0 : relative < -30 ? 1 : relative < -8 ? 2 :
             relative <= 8 ? 3 : relative <= 30 ? 4 : relative <= 60 ? 5 : 6;
         if (visible) memory.observe(target.getUuid(), bot.getEntityWorld().getTime(), target.getX(), target.getZ());
-        else memory.reset();
-        DuelAim.Sample aim = visible ? DuelSight.sample(bot, target, memory.leadX(), memory.leadZ()) : null;
+        else { memory.reset(); aimAnchor.reset(); }
+        double height = visible ? aimAnchor.sample(target.getUuid(), bot.getEntityWorld().getTime(), !target.isOnGround()) : AimAnchor.HEAD;
+        DuelAim.Sample aim = visible ? DuelSight.sample(bot, target, memory.leadX(), memory.leadZ(), height) : null;
         float error = aim == null ? 0 : aim.pitchError();
         int vertical = !visible ? 1 : error < -15 ? 0 : error > 15 ? 2 : 1;
         double range = visible ? distance : Double.POSITIVE_INFINITY;
@@ -329,7 +334,8 @@ public final class NpcBrain {
 
     private boolean[] options(Observation o) { return policy.options(o.bearing, o.range, cycle.phase(), o.aim != null && o.aim.aimed()); }
     private DuelDecisions.Masks masks(Observation o) {
-        return DuelDecisions.focus(DuelDecisions.split(options(o), Double.isFinite(o.range) && o.bearing != 9), modelOwner.focus);
+        return DuelDecisions.focus(DuelDecisions.stabilize(
+            DuelDecisions.split(options(o), Double.isFinite(o.range) && o.bearing != 9), o.aim), modelOwner.focus);
     }
     private String key(Observation o) {
         return o.state + "," + cycle.phase().ordinal() + "," + cycle.lingerBand() + ",P4," + policy.searchDirection()

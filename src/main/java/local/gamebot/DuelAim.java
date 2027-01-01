@@ -26,7 +26,7 @@ public final class DuelAim {
             return new Turn(yaw, pitch);
         }
         private static double accumulate(float error, MouseQuantizer.WholeStep step, int percent, double remainder) {
-            if (Math.abs(error) < step.degrees() * .5) return 0;
+            if (Math.abs(error) <= Math.max(2.5, step.degrees() * .5)) return 0;
             if (Math.signum(remainder) != Math.signum(error)) remainder = 0;
             double max = Math.max(1, (percent + 24) / 25);
             double requested = Math.min(max, Math.abs(error) * percent / (100.0 * step.degrees()));
@@ -51,7 +51,7 @@ public final class DuelAim {
 
     /** A subset for exploratory samples only. The policy still selects and learns every action. */
     public static boolean[] explorationActions(boolean[] allowed, Sample aim) {
-        if (allowed == null || aim == null || aim.aimed()) return null;
+        if (allowed == null || aim == null || aim.optimalError() <= 2.5) return null;
         boolean[] guided = new boolean[allowed.length];
         boolean any = false;
         for (int i = 0; i < allowed.length; i++) {

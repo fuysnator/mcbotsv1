@@ -22,6 +22,23 @@ public final class DuelDecisions {
     public static String headKey(String state) { return state + ",H2"; }
     public static String bodyKey(String state) { return state + ",B2"; }
 
+    /** Near the target, keep the look policy from repeatedly overshooting or reversing. */
+    static Masks stabilize(Masks masks, DuelAim.Sample aim) {
+        if (aim == null) return masks;
+        boolean[] head = masks.head().clone();
+        for (int i = 0; i < head.length; i++) if (head[i]) {
+            var action = TabularAgent.ACTIONS.get(i);
+            if (!nearTurn(action.yaw(), aim.yawError()) || !nearTurn(action.pitch(), aim.pitchError())) head[i] = false;
+        }
+        return new Masks(head, masks.body());
+    }
+
+    private static boolean nearTurn(float turn, float error) {
+        if (turn == 0 || Math.abs(error) > 12) return true;
+        if (Math.abs(error) <= 2.5f) return false;
+        return Math.signum(turn) == Math.signum(error) && Math.abs(turn) <= Math.abs(error) + 2;
+    }
+
     static Masks focus(Masks masks, int focus) {
         if (focus == 0) return masks;
         boolean[] body = masks.body().clone();
