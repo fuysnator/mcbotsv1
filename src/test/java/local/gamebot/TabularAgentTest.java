@@ -150,14 +150,17 @@ public final class TabularAgentTest {
         double scale = MouseQuantizer.scale(0.5, false);
         if (Math.abs(scale - 1.0) > 0.000001) throw new AssertionError("Default sensitivity scale");
         if (MouseQuantizer.counts(0.43f, scale) != 3) throw new AssertionError("Whole mouse counts");
-        var whole = MouseQuantizer.wholeStep(scale);
-        if (whole == null || whole.counts() != 20 || whole.degrees() != 3)
-            throw new AssertionError("Default whole-degree step");
-        if (MouseQuantizer.wholeUnits(24, whole) != 8 || MouseQuantizer.wholeUnits(-15, whole) != -5)
-            throw new AssertionError("Whole-degree action units");
-        if (DuelAim.assistUnits(90, whole, 10) != 1 || DuelAim.assistUnits(-90, whole, 100) != -4
-            || DuelAim.assistUnits(90, whole, 0) != 0 || DuelAim.assistUnits(2, whole, 10) != 0)
-            throw new AssertionError("Bounded whole-degree aim assistance");
+        var whole = MouseQuantizer.tenthStep(scale);
+        if (whole == null || whole.counts() != 2 || Math.abs(whole.degrees() - .3f) > 1e-6)
+            throw new AssertionError("Default tenth-degree step");
+        if (MouseQuantizer.tenthUnits(24, whole) != 80 || MouseQuantizer.tenthUnits(-15, whole) != -50)
+            throw new AssertionError("Tenth-degree action units");
+        if (!MouseQuantizer.nearTenth(-20.1f) || MouseQuantizer.nearTenth(-20.21f)
+            || Math.abs(MouseQuantizer.snap(-20.21f) + 20.2f) > 1e-5)
+            throw new AssertionError("Tenth-degree rotation validation");
+        if (DuelAim.assistUnits(90, whole, 10) != 10 || DuelAim.assistUnits(-90, whole, 100) != -40
+            || DuelAim.assistUnits(90, whole, 0) != 0 || DuelAim.assistUnits(.5f, whole, 10) != 0)
+            throw new AssertionError("Bounded angular assistance");
         if (DuelAim.improvement(new DuelAim.Sample(20, 0, false), new DuelAim.Sample(5, 0, true)) <= 0
             || DuelAim.improvement(new DuelAim.Sample(5, 0, true), new DuelAim.Sample(20, 0, false)) >= 0)
             throw new AssertionError("Aim improvement reward");
@@ -185,15 +188,15 @@ public final class TabularAgentTest {
         var small = new DuelAim.Sample(20, 20, true, 4, 4, 0);
         int turns = 0;
         for (int i = 0; i < 5; i++) {
-            var turn = correction.apply(small, new MouseQuantizer.WholeStep(1, 1), 10);
+            var turn = correction.apply(small, new MouseQuantizer.TenthStep(1, 1), 10);
             turns += turn.yaw();
             if (turn.pitch() != 0) throw new AssertionError("Unexpected pitch correction");
         }
         if (turns != 2) throw new AssertionError("Fractional assist correction");
         correction.reset();
-        correction.apply(small, new MouseQuantizer.WholeStep(1, 1), 10);
+        correction.apply(small, new MouseQuantizer.TenthStep(1, 1), 10);
         var reverseAssist = correction.apply(new DuelAim.Sample(0, 0, true, 4, -4, 0),
-            new MouseQuantizer.WholeStep(1, 1), 10);
+            new MouseQuantizer.TenthStep(1, 1), 10);
         if (reverseAssist.yaw() != 0) throw new AssertionError("Assist reversal");
         var offPoint = new DuelAim.Sample(2, 0, true, 6);
         var onPoint = new DuelAim.Sample(2, 0, true, 1);

@@ -20,19 +20,24 @@ public final class ControlSmoother {
         jumpDown = false;
     }
 
-    private int turn(int previous, int requested) {
+    private int turn(int previous, int requested, float degreesPerUnit) {
         if (percent == 0 || requested == 0) return requested;
         if (Integer.signum(previous) != Integer.signum(requested)) previous = 0;
-        int change = Math.max(1, (int) Math.ceil(8 * (100 - percent) / 100.0));
+        int oldChange = Math.max(1, (int) Math.ceil(8 * (100 - percent) / 100.0));
+        int change = Math.max(1, (int) Math.ceil(oldChange * 3.0 / degreesPerUnit - 1e-6));
         int magnitude = Math.max(Math.abs(previous) - change,
             Math.min(Math.abs(requested), Math.abs(previous) + change));
         return Integer.signum(requested) * magnitude;
     }
 
     public Controls apply(TabularAgent.Action requested, int requestedYaw, int requestedPitch) {
+        return apply(requested, requestedYaw, requestedPitch, 3);
+    }
+
+    public Controls apply(TabularAgent.Action requested, int requestedYaw, int requestedPitch, float degreesPerUnit) {
         if (percent == 0) return new Controls(requested, requestedYaw, requestedPitch);
-        yaw = turn(yaw, requestedYaw);
-        pitch = turn(pitch, requestedPitch);
+        yaw = turn(yaw, requestedYaw, degreesPerUnit);
+        pitch = turn(pitch, requestedPitch, degreesPerUnit);
         int need = 1 + (percent + 49) / 50;
         if (requested.forward() == 0 || requested.forward() == forward) {
             forward = requested.forward(); forwardPending = forwardWait = 0;

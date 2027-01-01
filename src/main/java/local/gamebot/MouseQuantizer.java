@@ -3,7 +3,7 @@ package local.gamebot;
 /** Converts desired turns into whole mouse counts using Java Edition sensitivity. */
 public final class MouseQuantizer {
     private MouseQuantizer() {}
-    public record WholeStep(int counts, int degrees) {}
+    public record TenthStep(int counts, float degrees) {}
 
     public static double scale(double sensitivity, boolean spyglass) {
         double base = sensitivity * 0.6F + 0.2F;
@@ -18,27 +18,29 @@ public final class MouseQuantizer {
     }
 
     /**
-     * Finds a mouse-count increment that also turns by a whole number of degrees.
+     * Finds a mouse-count increment that also turns by a tenth of a degree.
      * Some sensitivity settings have no small compatible increment.
      */
-    public static WholeStep wholeStep(double scale) {
+    public static TenthStep tenthStep(double scale) {
         for (int counts = 1; counts <= 8192; counts++) {
             float angle = (float) (counts * scale) * 0.15F;
             if (angle > 24.00001F) break;
-            int degrees = Math.round(angle);
+            float degrees = snap(angle);
             if (degrees > 0 && Math.abs(angle - degrees) <= 0.00001F)
-                return new WholeStep(counts, degrees);
+                return new TenthStep(counts, degrees);
         }
         return null;
     }
 
-    public static int wholeUnits(float degrees, WholeStep step) {
+    public static int tenthUnits(float degrees, TenthStep step) {
         int units = Math.round(Math.abs(degrees) / step.degrees());
         return degrees < 0 ? -units : units;
     }
 
-    public static boolean nearWhole(float angle) {
-        return Math.abs(angle - Math.round(angle)) <= 0.001F;
+    public static float snap(float angle) { return Math.round(angle * 10F) / 10F; }
+
+    public static boolean nearTenth(float angle) {
+        return Float.isFinite(angle) && Math.abs(angle - snap(angle)) <= 0.001F;
     }
 
     /** Splits a count into whole-count pieces whose sum is the original count. */

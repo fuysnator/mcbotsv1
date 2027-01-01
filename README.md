@@ -2,17 +2,17 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.27.0 mod JAR](dist/minecraft-game-bot-1.27.0.jar) can be installed directly.
+The included [1.28.0 mod JAR](dist/minecraft-game-bot-1.28.0.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.27.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.28.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
 
 Repeated clicks now incur escalating carrot penalties. Uncharged attempts cost 1.5–3.5 carrots, with up to 3 additional carrots for rapid repeats. Confirmed hits no longer refund the click penalty.
 
-Aim assist now uses the current closest hitbox point, while the learner retains motion prediction. Small corrections accumulate on the whole-degree mouse grid. The assist percentage remains configurable.
+Aim assist now uses the current closest hitbox point, while the learner retains motion prediction. Small corrections accumulate on the tenth-degree mouse grid. The assist percentage remains configurable.
 
 Aim training scores progress toward a point near the top of the opponent's hitbox while grounded and near the legs while airborne. The target height transitions gradually. Confirmed hits earn up to one extra carrot for angular precision, tapering to zero at 8 degrees. Remaining still at the point earns no repeated precision reward. Optimal Aim is optional and is not required for scoring. Near alignment, the look action mask limits overshoot and allows the bot to hold its view.
 
@@ -44,7 +44,7 @@ Server profiles live under `config/botlearn/profiles/`, with the original model 
 
 Control smoothing defaults to 35%. Use `/botlearn learn smooth <0-100>` for NPCs and self-play, or `/gamebot learn smooth <0-100>` for local control. Zero disables smoothing. Higher values limit changes in look speed, debounce movement reversals and sprint/jump transitions, and space out attack requests. Inputs remain discrete and Minecraft handles movement physics. Attack requests are never queued after the learner releases them. Decisions still run every tick.
 
-The duel learner makes two choices per game tick, one for look and one for movement and attacks. Both apply together, giving up to 40 choices per second at normal tick speed. Minecraft physics still runs at 20 ticks per second. Angles use whole-degree steps. Existing Q tables load and seed the new policies at reduced weight. The new policies need further training. The decision display updates less often than the learner to reduce network and rendering load.
+The duel learner makes two choices per game tick, one for look and one for movement and attacks. Both apply together, giving up to 40 choices per second at normal tick speed. Minecraft physics still runs at 20 ticks per second. Angles use a 0.1-degree grid. Existing Q tables load and seed the new policies at reduced weight. The new policies need further training. The decision display updates less often than the learner to reduce network and rendering load.
 
 Holding a good distance or keeping the crosshair on target earns no recurring reward. Confirmed hits, damage, charged hits, critical hits and combos earn carrots. Closing distance outside the attack band provides limited progress shaping, while staying too close or lingering in range is penalized. Leaving after a hit can earn a small one-time reward.
 
@@ -102,7 +102,7 @@ These commands run in your Minecraft client and work without BotLearn on the ser
 | `/gamebot status` | Show local learning statistics. |
 | `/gamebot stop` or **F8** | Release the controls. |
 
-Start with smooth camera disabled and whole-degree yaw and pitch. Default mouse sensitivity works with the whole-degree input steps. The server-side `/botlearn start` NPC arena is a separate feature and requires the mod in the world or on the server.
+Start with smooth camera disabled. Starting yaw and pitch are rounded to tenths of a degree. Default mouse sensitivity works with the tenth-degree input steps. The server-side `/botlearn start` NPC arena is a separate feature and requires the mod in the world or on the server.
 
 ## Set up a duel
 
@@ -176,7 +176,7 @@ The learner makes a decision every four game ticks, about five per second at 20 
 
 Exploration defaults to an automatic decay. `/botlearn learn explore 30` keeps exploration at 30%, and `/botlearn learn explore auto` restores decay. Local player controls have matching `/gamebot learn replay` and `/gamebot learn explore` commands. Settings are saved separately for the world and client. High replay or exploration can make a learned policy less stable, so compare results with `/botlearn status` or `/gamebot status`.
 
-In duel mode the bot chooses movement, jump, sprint, look, and attack actions. Bot yaw and pitch stay on whole degrees. The controller finds groups of mouse counts that produce whole-degree turns at the current sensitivity, correcting tiny floating-point errors. Arena resets round the bot's starting rotation. Use the default mouse sensitivity (100%) and disable smooth camera if the bot reports an incompatible setting. Manual modes require a whole-degree starting rotation.
+In duel mode the bot chooses movement, jump, sprint, look, and attack actions. Bot yaw and pitch stay on tenths of a degree. The controller finds groups of mouse counts that produce tenth-degree turns at the current sensitivity, correcting tiny floating-point errors. Arena resets round the bot's starting rotation to tenths. Use the default mouse sensitivity (100%) and disable smooth camera if the bot reports an incompatible setting. Manual modes round the starting rotation automatically.
 
 The bot receives rewards for approaching and damaging its target and winning rounds, and penalties for damage and losing. The policy begins with random exploration and saves its progress.
 
@@ -190,7 +190,7 @@ Duel pursuit now limits exploration to forward movement when the opponent is far
 
 The learner now chooses its own yaw and pitch actions, including small turns without attacking. Reducing angular error earns a reward after subtracting the estimated contribution of assistance. The bot also observes whether its crosshair ray intersects the visible player. Aiming earns 0.08 per decision, and attacks are allowed when the ray is on the target. The HUD shows `Aim: yes/no`.
 
-Optional assistance adds a small correction to the learner's chosen turn. It defaults to 10% of angular error, capped at one whole-degree-compatible mouse step per axis per decision. Use `/botlearn learn aimassist 0` or `/gamebot learn aimassist 0` to disable it completely. The new duel state keys start a fresh set of duel values. Older Q values remain in the saved file.
+Optional assistance adds a small correction to the learner's chosen turn. It defaults to 10% of angular error, capped at roughly 3 degrees per axis per decision at the default 10% setting. Use `/botlearn learn aimassist 0` or `/gamebot learn aimassist 0` to disable it completely. The new duel state keys start a fresh set of duel values. Older Q values remain in the saved file.
 
 The learner uses coarse observations of visible targets. Training can take many rounds, and the bot can get stuck. The default round timeout is 120 seconds and the reset delay is 3 seconds.
 

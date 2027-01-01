@@ -64,11 +64,11 @@ public final class GameBotArena implements ModInitializer {
         ServerWorld world(MinecraftServer server) {
             return server.getWorld(RegistryKey.of(RegistryKeys.WORLD, Identifier.of(world)));
         }
-        void teleport(MinecraftServer server, ServerPlayerEntity player, boolean wholeRotation) throws IOException {
+        void teleport(MinecraftServer server, ServerPlayerEntity player, boolean snapRotation) throws IOException {
             ServerWorld destination = world(server);
             if (destination == null) throw new IOException("Missing spawn dimension " + world);
-            float newYaw = wholeRotation ? Math.round(yaw) : yaw;
-            float newPitch = wholeRotation ? Math.round(pitch) : pitch;
+            float newYaw = snapRotation ? MouseQuantizer.snap(yaw) : yaw;
+            float newPitch = snapRotation ? MouseQuantizer.snap(pitch) : pitch;
             if (player instanceof ArenaNpc) player.refreshPositionAndAngles(x, y, z, newYaw, newPitch);
             else player.teleport(destination, x, y, z, Set.of(), newYaw, newPitch, true);
             player.setVelocity(Vec3d.ZERO);
@@ -507,7 +507,7 @@ public final class GameBotArena implements ModInitializer {
                     if (world.getWorldBorder().contains(pos) && world.getBlockState(pos).isAir()
                         && world.getBlockState(pos.up()).isAir() && world.getBlockState(pos.down()).isSolidBlock(world, pos.down())) {
                         double x = pos.getX() + 0.5, z = pos.getZ() + 0.5;
-                        float yaw = Math.round((float) Math.toDegrees(Math.atan2(playerSpawn.z - z, playerSpawn.x - x)) - 90);
+                        float yaw = MouseQuantizer.snap((float) Math.toDegrees(Math.atan2(playerSpawn.z - z, playerSpawn.x - x)) - 90);
                         botSpawn = new Spawn(playerSpawn.world, x, pos.getY(), z, yaw, 0);
                         break search;
                     }
@@ -522,7 +522,7 @@ public final class GameBotArena implements ModInitializer {
         if (npc == null) {
             UUID id = UUID.nameUUIDFromBytes(("BotLearn:" + botName).getBytes(StandardCharsets.UTF_8));
             npc = new ArenaNpc(world, new GameProfile(id, botName));
-            npc.refreshPositionAndAngles(botSpawn.x, botSpawn.y, botSpawn.z, Math.round(botSpawn.yaw), Math.round(botSpawn.pitch));
+        npc.refreshPositionAndAngles(botSpawn.x, botSpawn.y, botSpawn.z, MouseQuantizer.snap(botSpawn.yaw), MouseQuantizer.snap(botSpawn.pitch));
             var packet = PlayerListS2CPacket.entryFromPlayer(List.of(npc));
             for (var online : server.getPlayerManager().getPlayerList()) online.networkHandler.sendPacket(packet);
             world.onPlayerConnected(npc);

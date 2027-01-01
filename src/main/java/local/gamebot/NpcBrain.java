@@ -40,7 +40,7 @@ public final class NpcBrain {
     private int focus;
     private Path model;
     private final double scale = MouseQuantizer.scale(0.5, false);
-    private final MouseQuantizer.WholeStep mouse = MouseQuantizer.wholeStep(scale);
+    private final MouseQuantizer.TenthStep mouse = MouseQuantizer.tenthStep(scale);
     private boolean training;
     private boolean running;
     private boolean canSave = true;
@@ -236,9 +236,9 @@ public final class NpcBrain {
         var action = TabularAgent.ACTIONS.get(actionIndex);
         var look = TabularAgent.ACTIONS.get(headIndex);
         var correction = aimCorrection.apply(current.aim, mouse, aimAssist);
-        int yawUnits = MouseQuantizer.wholeUnits(look.yaw(), mouse) + correction.yaw();
-        int pitchUnits = MouseQuantizer.wholeUnits(look.pitch(), mouse) + correction.pitch();
-        var controls = smoother.apply(action, yawUnits, pitchUnits);
+        int yawUnits = MouseQuantizer.tenthUnits(look.yaw(), mouse) + correction.yaw();
+        int pitchUnits = MouseQuantizer.tenthUnits(look.pitch(), mouse) + correction.pitch();
+        var controls = smoother.apply(action, yawUnits, pitchUnits, mouse.degrees());
         apply(bot, controls.action(), controls.yaw(), controls.pitch());
         if (controls.action().attack()) {
             skills.attempt();
@@ -256,8 +256,8 @@ public final class NpcBrain {
         double dx = yawUnits * mouse.counts() * scale;
         double dy = pitchUnits * mouse.counts() * scale;
         bot.changeLookDirection(dx, dy);
-        bot.setYaw(Math.round(bot.getYaw()));
-        bot.setPitch(Math.round(bot.getPitch()));
+        bot.setYaw(MouseQuantizer.snap(bot.getYaw()));
+        bot.setPitch(MouseQuantizer.snap(bot.getPitch()));
         bot.setHeadYaw(bot.getYaw());
     }
 

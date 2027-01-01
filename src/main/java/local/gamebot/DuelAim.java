@@ -17,7 +17,7 @@ public final class DuelAim {
         public record Turn(int yaw, int pitch) {}
         private double yawRemainder, pitchRemainder;
         public void reset() { yawRemainder = pitchRemainder = 0; }
-        public Turn apply(Sample aim, MouseQuantizer.WholeStep step, int percent) {
+        public Turn apply(Sample aim, MouseQuantizer.TenthStep step, int percent) {
             if (aim == null || step == null || percent <= 0) { reset(); return new Turn(0, 0); }
             double y = accumulate(aim.assistYawError(), step, percent, yawRemainder);
             double p = accumulate(aim.assistPitchError(), step, percent, pitchRemainder);
@@ -25,10 +25,10 @@ public final class DuelAim {
             yawRemainder = y - yaw; pitchRemainder = p - pitch;
             return new Turn(yaw, pitch);
         }
-        private static double accumulate(float error, MouseQuantizer.WholeStep step, int percent, double remainder) {
+        private static double accumulate(float error, MouseQuantizer.TenthStep step, int percent, double remainder) {
             if (Math.abs(error) <= Math.max(2.5, step.degrees() * .5)) return 0;
             if (Math.signum(remainder) != Math.signum(error)) remainder = 0;
-            double max = Math.max(1, (percent + 24) / 25);
+            double max = maxUnits(step, percent);
             double requested = Math.min(max, Math.abs(error) * percent / (100.0 * step.degrees()));
             return remainder + Math.copySign(requested, error);
         }
@@ -36,9 +36,14 @@ public final class DuelAim {
 
     private DuelAim() {}
 
-    public static int assistUnits(float error, MouseQuantizer.WholeStep step, int percent) {
+    private static int maxUnits(MouseQuantizer.TenthStep step, int percent) {
+        // Keep the existing angular cap when the mouse grid becomes finer.
+        return Math.max(1, (int) Math.floor(3.0 / step.degrees() + 1e-5)) * Math.max(1, (percent + 24) / 25);
+    }
+
+    public static int assistUnits(float error, MouseQuantizer.TenthStep step, int percent) {
         if (percent <= 0) return 0;
-        int maxUnits = Math.max(1, (percent + 24) / 25);
+        int maxUnits = maxUnits(step, percent);
         int magnitude = Math.min(maxUnits, Math.round(Math.abs(error) * percent / (100.0F * step.degrees())));
         return error < 0 ? -magnitude : magnitude;
     }
@@ -72,13 +77,13 @@ public final class DuelAim {
         return improvement(previous, current, null, 0);
     }
 
-    public static double improvement(Sample previous, Sample current, MouseQuantizer.WholeStep step, int assistPercent) {
+    public static double improvement(Sample previous, Sample current, MouseQuantizer.TenthStep step, int assistPercent) {
         if (previous == null || current == null) return 0;
         double before = previous.optimalError();
         double after = current.optimalError();
         double assistGain = 0;
         if (step != null && assistPercent > 0) {
-            double max = Math.max(1, (assistPercent + 24) / 25) * step.degrees();
+            double max = maxUnits(step, assistPercent) * step.degrees();
             double yaw = Math.copySign(Math.min(max, Math.abs(previous.assistYawError()) * assistPercent / 100), previous.assistYawError());
             double pitch = Math.copySign(Math.min(max, Math.abs(previous.assistPitchError()) * assistPercent / 100), previous.assistPitchError());
             double angularBefore = Math.hypot(previous.assistYawError(), previous.assistPitchError());

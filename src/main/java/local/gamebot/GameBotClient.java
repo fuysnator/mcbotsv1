@@ -79,7 +79,7 @@ public final class GameBotClient implements ClientModInitializer {
     private int mouseY;
     private int mouseInvert;
     private double mouseScale;
-    private MouseQuantizer.WholeStep mouseStep;
+    private MouseQuantizer.TenthStep mouseStep;
     private double lastScale = -1;
     private int ticksSinceAttack = 100;
     private double lastReward;
@@ -415,8 +415,8 @@ public final class GameBotClient implements ClientModInitializer {
             say(client, problem);
             return false;
         }
-        client.player.setYaw(Math.round(client.player.getYaw()));
-        client.player.setPitch(Math.round(client.player.getPitch()));
+        client.player.setYaw(MouseQuantizer.snap(client.player.getYaw()));
+        client.player.setPitch(MouseQuantizer.snap(client.player.getPitch()));
         mode = next;
         playerName = name;
         previous = null;
@@ -437,17 +437,17 @@ public final class GameBotClient implements ClientModInitializer {
 
     private String aimProblem(MinecraftClient client) { return aimProblem(client, true); }
 
-    private String aimProblem(MinecraftClient client, boolean requireWholeAngles) {
-        if (client.options.smoothCameraEnabled) return "Disable smooth camera for whole-degree aim.";
-        if (requireWholeAngles && (!MouseQuantizer.nearWhole(client.player.getYaw()) || !MouseQuantizer.nearWhole(client.player.getPitch())))
-            return "Start with whole-degree yaw and pitch. Arena spawns are rounded automatically.";
+    private String aimProblem(MinecraftClient client, boolean requireTenthAngles) {
+        if (client.options.smoothCameraEnabled) return "Disable smooth camera for tenth-degree rotation.";
+        if (requireTenthAngles && (!MouseQuantizer.nearTenth(client.player.getYaw()) || !MouseQuantizer.nearTenth(client.player.getPitch())))
+            return "Camera rotation left the 0.1-degree grid. Restart control to round it.";
         boolean spyglass = client.options.getPerspective().isFirstPerson() && client.player.isUsingSpyglass();
         double scale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
         if (scale != lastScale) {
-            mouseStep = MouseQuantizer.wholeStep(scale);
+            mouseStep = MouseQuantizer.tenthStep(scale);
             lastScale = scale;
         }
-        return mouseStep == null ? "This sensitivity has no small whole-degree mouse step. Try default (100%) sensitivity." : null;
+        return mouseStep == null ? "This sensitivity has no compatible 0.1-degree mouse step. Try default (100%) sensitivity." : null;
     }
 
     private void stop(MinecraftClient client, boolean announce) {
@@ -555,9 +555,9 @@ public final class GameBotClient implements ClientModInitializer {
             say(client, aimProblem);
             return;
         }
-        // Remove floating-point noise after a legal whole-degree mouse movement.
-        client.player.setYaw(Math.round(client.player.getYaw()));
-        client.player.setPitch(Math.round(client.player.getPitch()));
+        // Remove floating-point noise after a legal tenth-degree mouse movement.
+        client.player.setYaw(MouseQuantizer.snap(client.player.getYaw()));
+        client.player.setPitch(MouseQuantizer.snap(client.player.getPitch()));
         if (stepTicks != 0 && mouseScale != lastScale) stepTicks = 0;
         if (stepTicks == 0) {
             Observation current = observe(client);
@@ -595,9 +595,9 @@ public final class GameBotClient implements ClientModInitializer {
             mouseScale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
             mouseInvert = client.options.getInvertMouseY().getValue() ? -1 : 1;
             var correction = aimCorrection.apply(current.aim, mouseStep, aimAssist);
-            int rawX = MouseQuantizer.wholeUnits(look.yaw(), mouseStep) + correction.yaw();
-            int rawY = MouseQuantizer.wholeUnits(look.pitch(), mouseStep) + correction.pitch();
-            var controls = smoother.apply(action, rawX, rawY);
+            int rawX = MouseQuantizer.tenthUnits(look.yaw(), mouseStep) + correction.yaw();
+            int rawY = MouseQuantizer.tenthUnits(look.pitch(), mouseStep) + correction.pitch();
+            var controls = smoother.apply(action, rawX, rawY, mouseStep.degrees());
             appliedAction = controls.action();
             mouseX = controls.yaw();
             mouseY = controls.pitch() * mouseInvert;
@@ -632,13 +632,13 @@ public final class GameBotClient implements ClientModInitializer {
         options.sprintKey.setPressed(action.sprint());
         options.useKey.setPressed(action.use());
         ownsKeys = true;
-        // Each tick uses a whole-degree-compatible group of mouse counts.
+        // Each tick uses a tenth-degree-compatible group of mouse counts.
         double dx = MouseQuantizer.portion(mouseX, stepTicks, STEP_TICKS) * mouseStep.counts() * mouseScale;
         double dy = MouseQuantizer.portion(mouseY, stepTicks, STEP_TICKS) * mouseStep.counts() * mouseScale;
         client.player.changeLookDirection(dx, dy * mouseInvert);
-        if (MouseQuantizer.nearWhole(client.player.getYaw()) && MouseQuantizer.nearWhole(client.player.getPitch())) {
-            client.player.setYaw(Math.round(client.player.getYaw()));
-            client.player.setPitch(Math.round(client.player.getPitch()));
+        if (MouseQuantizer.nearTenth(client.player.getYaw()) && MouseQuantizer.nearTenth(client.player.getPitch())) {
+            client.player.setYaw(MouseQuantizer.snap(client.player.getYaw()));
+            client.player.setPitch(MouseQuantizer.snap(client.player.getPitch()));
         }
     }
 
