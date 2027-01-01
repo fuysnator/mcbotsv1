@@ -182,12 +182,25 @@ public final class TabularAgent {
     }
 
     public int choose(String state, boolean training, boolean swordOnly, boolean[] allowed, boolean[] guided) {
+        return choose(state, training, swordOnly, allowed, guided, DuelTiming.STEP_TICKS / 2.0);
+    }
+
+    public void seedFrom(String state, String legacyState) {
+        double[] legacy = values.get(legacyState);
+        if (legacy != null && !values.containsKey(state)) {
+            double[] seed = legacy.clone();
+            for (int i = 0; i < seed.length; i++) seed[i] *= 0.25;
+            values.put(state, seed);
+        }
+    }
+
+    public int choose(String state, boolean training, boolean swordOnly, boolean[] allowed, boolean[] guided, double ageIncrement) {
         double[] row = values.computeIfAbsent(state, ignored -> new double[ACTIONS.size()]);
         List<Integer> candidates = candidates(swordOnly, allowed);
         double exploration = training ? epsilon() : 0;
         if (training) {
             decisions++;
-            explorationAge += DuelTiming.STEP_TICKS / 2.0;
+            explorationAge += ageIncrement;
         }
         if (random.nextDouble() < exploration) {
             if (guided != null && random.nextDouble() < 0.35) {
@@ -246,6 +259,13 @@ public final class TabularAgent {
             scores[i] = (float) row[index];
         }
         return new DecisionPayload(label(ACTIONS.get(selected)), state, reward, (float) epsilon(), decisions, labels, scores);
+    }
+
+    public DecisionPayload describePair(String state, int head, int body, float reward, boolean[] allowed) {
+        DecisionPayload result = describe(state, body, reward, true, allowed);
+        Action look = ACTIONS.get(head);
+        String label = "Look " + (int) look.yaw() + "/" + (int) look.pitch() + " + " + label(ACTIONS.get(body));
+        return new DecisionPayload(label, result.state(), reward, result.epsilon(), result.steps(), result.labels(), result.values());
     }
 
     private static String label(Action a) {

@@ -2,17 +2,19 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.15.0 mod JAR](dist/minecraft-game-bot-1.15.0.jar) can be installed directly.
+The included [1.16.0 mod JAR](dist/minecraft-game-bot-1.16.0.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.15.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.16.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
 
 ## Combined controls
 
-The learner can move, strafe, turn, jump, sprint and swing in compatible combinations. It chooses controls every game tick, up to 20 times per second at normal tick speed. Angles still use whole-degree steps. Existing NPC and client Q tables load with their original action indices, and the new combinations learn alongside them. Training may be needed before an older policy favors the new combinations. The decision display updates four times slower than the learner to reduce network and rendering load.
+The duel learner makes two choices per game tick, one for look and one for movement and attacks. Both apply together, giving up to 40 choices per second at normal tick speed. Minecraft physics still runs at 20 ticks per second. Angles use whole-degree steps. Existing Q tables load and seed the new policies at reduced weight. The new policies need further training. The decision display updates less often than the learner to reduce network and rendering load.
+
+Holding a good distance or keeping the crosshair on target earns no recurring reward. Confirmed hits, damage, charged hits, critical hits and combos earn carrots. Closing distance outside the attack band provides limited progress shaping, while staying too close or lingering in range is penalized. Leaving after a hit can earn a small one-time reward.
 
 Enable cheats in your world or use an operator account on a dedicated server. NPC mode requires only your own Minecraft account.
 

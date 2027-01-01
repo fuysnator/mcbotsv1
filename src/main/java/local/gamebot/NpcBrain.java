@@ -34,8 +34,10 @@ public final class NpcBrain {
     private boolean running;
     private boolean canSave = true;
     private int actionIndex;
+    private int headIndex;
     private long lastCheckpointNanos = System.nanoTime();
     private String previousState;
+    private String previousHeadState;
     private Observation previous;
     private double hitReward;
     private double lastReward;
@@ -138,10 +140,16 @@ public final class NpcBrain {
             || bot.getEntityWorld() != target.getEntityWorld()) return null;
         Observation current = observe(bot, target);
         if (previous != null) settle(current, false, 0);
-        boolean[] allowed = options(current);
-        previousState = key(current);
-        actionIndex = agent.choose(previousState, training, true, allowed, DuelAim.explorationActions(allowed, current.aim));
-        choicesTotal++;
+        var masks = masks(current);
+        String base = key(current);
+        previousHeadState = DuelDecisions.headKey(base);
+        previousState = DuelDecisions.bodyKey(base);
+        agent.seedFrom(previousHeadState, base);
+        agent.seedFrom(previousState, base);
+        headIndex = agent.choose(previousHeadState, training, true, masks.head(),
+            DuelAim.explorationActions(masks.head(), current.aim), DuelTiming.STEP_TICKS / 4.0);
+        actionIndex = agent.choose(previousState, training, true, masks.body(), null, DuelTiming.STEP_TICKS / 4.0);
+        choicesTotal += DuelTiming.DECISIONS_PER_TICK;
         if (current.aim != null) {
             aimSamples++;
             if (current.aim.aimed()) aimedSamples++;
@@ -149,15 +157,16 @@ public final class NpcBrain {
         }
         previous = current;
         var action = TabularAgent.ACTIONS.get(actionIndex);
-        int yawUnits = MouseQuantizer.wholeUnits(action.yaw(), mouse)
+        var look = TabularAgent.ACTIONS.get(headIndex);
+        int yawUnits = MouseQuantizer.wholeUnits(look.yaw(), mouse)
             + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.yawError(), mouse, aimAssist));
-        int pitchUnits = MouseQuantizer.wholeUnits(action.pitch(), mouse)
+        int pitchUnits = MouseQuantizer.wholeUnits(look.pitch(), mouse)
             + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouse, aimAssist));
         apply(bot, action, yawUnits, pitchUnits);
         if (action.attack()) attack(bot, target);
         if (!running) return null;
-        return describe && (choicesTotal - 1) % 4 == 0
-            ? agent.describe(previousState, actionIndex, (float) lastReward, true, allowed) : null;
+        return describe && (choicesTotal - DuelTiming.DECISIONS_PER_TICK) % 8 == 0
+            ? agent.describePair(previousState, headIndex, actionIndex, (float) lastReward, masks.body()) : null;
     }
 
     private void apply(ArenaNpc bot, TabularAgent.Action action, int yawUnits, int pitchUnits) {
@@ -188,7 +197,8 @@ public final class NpcBrain {
         float after = target.getHealth() + target.getAbsorptionAmount();
         if (after < before) {
             hitsTotal++;
-            hitReward += CombatRewards.bonus(distance, charge, crit) + combo.dealt(bot.getEntityWorld().getTime());
+            hitReward += 1 + Math.min(8, before - after) * 0.35
+                + CombatRewards.bonus(distance, charge, crit) + combo.dealt(bot.getEntityWorld().getTime());
             cycle.hit();
         }
     }
@@ -235,6 +245,9 @@ public final class NpcBrain {
     }
 
     private boolean[] options(Observation o) { return policy.options(o.bearing, o.range, cycle.phase(), o.aim != null && o.aim.aimed()); }
+    private DuelDecisions.Masks masks(Observation o) {
+        return DuelDecisions.split(options(o), Double.isFinite(o.range) && o.bearing != 9);
+    }
     private String key(Observation o) {
         return o.state + "," + cycle.phase().ordinal() + "," + cycle.lingerBand() + ",P4," + policy.searchDirection()
             + "," + DuelPolicy.rangeBand(o.range) + ",C," + o.combo + ",P5";
@@ -245,14 +258,17 @@ public final class NpcBrain {
             + cycle.step(current.range, current.charge, DuelTiming.STEP_TICKS);
         hitReward = 0;
         reward += DuelAim.improvement(previous.aim, current.aim, mouse, aimAssist);
-        if (current.aim != null && current.aim.aimed()) reward += 0.15 * DuelTiming.STEP_TICKS / 4.0;
         reward -= Math.max(0, previous.health - current.health) * 1.2;
         lastReward = reward;
         roundCarrots += reward;
         carrotsTotal += reward;
         if (training) {
-            boolean[] allowed = options(current);
-            agent.learn(previousState, actionIndex, reward, key(current), terminal, allowed);
+            var masks = masks(current);
+            String base = key(current), head = DuelDecisions.headKey(base), body = DuelDecisions.bodyKey(base);
+            agent.seedFrom(head, base);
+            agent.seedFrom(body, base);
+            agent.learn(previousHeadState, headIndex, reward, head, terminal, masks.head());
+            agent.learn(previousState, actionIndex, reward, body, terminal, masks.body());
             if (System.nanoTime() - modelOwner.lastCheckpointNanos >= 30_000_000_000L) save();
         }
     }

@@ -67,6 +67,7 @@ public final class GameBotClient implements ClientModInitializer {
     private int goalZ;
     private int stepTicks;
     private int actionIndex;
+    private int headIndex;
     private int mouseX;
     private int mouseY;
     private int mouseInvert;
@@ -81,6 +82,7 @@ public final class GameBotClient implements ClientModInitializer {
     private final SwordCycle swordCycle = new SwordCycle();
     private final DuelPolicy duelPolicy = new DuelPolicy();
     private String previousState;
+    private String previousHeadState;
     private Observation previous;
     private KeyBinding stopKey;
     private KeyBinding statsKey;
@@ -406,21 +408,33 @@ public final class GameBotClient implements ClientModInitializer {
                 say(client, "Destination reached.");
                 return;
             }
-            boolean[] allowed = mode == Mode.DUEL ? duelPolicy.options(current.bearing, current.combatRange, swordCycle.phase(), current.aim != null && current.aim.aimed()) : null;
-            previousState = stateKey(current);
-            actionIndex = agent.choose(previousState, training, mode == Mode.DUEL, allowed,
-                mode == Mode.DUEL ? DuelAim.explorationActions(allowed, current.aim) : null);
+            DuelDecisions.Masks masks = mode == Mode.DUEL ? duelMasks(current) : null;
+            String base = stateKey(current);
+            if (masks != null) {
+                previousHeadState = DuelDecisions.headKey(base);
+                previousState = DuelDecisions.bodyKey(base);
+                agent.seedFrom(previousHeadState, base);
+                agent.seedFrom(previousState, base);
+                headIndex = agent.choose(previousHeadState, training, true, masks.head(),
+                    DuelAim.explorationActions(masks.head(), current.aim), STEP_TICKS / 4.0);
+                actionIndex = agent.choose(previousState, training, true, masks.body(), null, STEP_TICKS / 4.0);
+            } else {
+                previousState = base;
+                actionIndex = agent.choose(previousState, training, false);
+            }
             previous = current;
             var action = TabularAgent.ACTIONS.get(actionIndex);
+            var look = masks == null ? action : TabularAgent.ACTIONS.get(headIndex);
             if (hud.enabled() && combatTick % 4 == 0)
-                hud.accept(agent.describe(previousState, actionIndex, (float) lastReward, mode == Mode.DUEL, allowed));
+                hud.accept(masks == null ? agent.describe(previousState, actionIndex, (float) lastReward, false)
+                    : agent.describePair(previousState, headIndex, actionIndex, (float) lastReward, masks.body()));
             boolean spyglass = client.options.getPerspective().isFirstPerson()
                 && client.player.isUsingSpyglass();
             mouseScale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
             mouseInvert = client.options.getInvertMouseY().getValue() ? -1 : 1;
-            mouseX = MouseQuantizer.wholeUnits(action.yaw(), mouseStep)
+            mouseX = MouseQuantizer.wholeUnits(look.yaw(), mouseStep)
                 + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.yawError(), mouseStep, aimAssist));
-            mouseY = (MouseQuantizer.wholeUnits(action.pitch(), mouseStep)
+            mouseY = (MouseQuantizer.wholeUnits(look.pitch(), mouseStep)
                 + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouseStep, aimAssist))) * mouseInvert;
             if (action.attack() && !client.options.attackKey.isUnbound()) {
                 KeyBinding.onKeyPressed(InputUtil.fromTranslationKey(client.options.attackKey.getBoundKeyTranslationKey()));
@@ -542,6 +556,11 @@ public final class GameBotClient implements ClientModInitializer {
             : observation.state;
     }
 
+    private DuelDecisions.Masks duelMasks(Observation o) {
+        boolean[] legal = duelPolicy.options(o.bearing, o.combatRange, swordCycle.phase(), o.aim != null && o.aim.aimed());
+        return DuelDecisions.split(legal, Double.isFinite(o.combatRange) && o.bearing != 9);
+    }
+
     private static boolean criticalMovement(net.minecraft.entity.player.PlayerEntity player) {
         return player.fallDistance > 0 && !player.isOnGround() && !player.isClimbing()
             && !player.isTouchingWater() && !player.hasStatusEffect(StatusEffects.BLINDNESS)
@@ -580,13 +599,18 @@ public final class GameBotClient implements ClientModInitializer {
         if (mode == Mode.DUEL) {
             reward += DuelPolicy.pursuitReward(previous.combatRange, current.combatRange, swordCycle.phase(), STEP_TICKS);
             reward += DuelAim.improvement(previous.aim, current.aim, mouseStep, aimAssist);
-            if (current.aim != null && current.aim.aimed()) reward += 0.15 * STEP_TICKS / 4.0;
             reward += swordCycle.step(current.combatRange, current.charge, STEP_TICKS);
         }
         lastReward = reward;
         if (training) {
-            boolean[] allowed = mode == Mode.DUEL ? duelPolicy.options(current.bearing, current.combatRange, swordCycle.phase(), current.aim != null && current.aim.aimed()) : null;
-            agent.learn(previousState, actionIndex, reward, stateKey(current), terminal, allowed);
+            if (mode == Mode.DUEL) {
+                var masks = duelMasks(current);
+                String base = stateKey(current), head = DuelDecisions.headKey(base), body = DuelDecisions.bodyKey(base);
+                agent.seedFrom(head, base);
+                agent.seedFrom(body, base);
+                agent.learn(previousHeadState, headIndex, reward, head, terminal, masks.head());
+                agent.learn(previousState, actionIndex, reward, body, terminal, masks.body());
+            } else agent.learn(previousState, actionIndex, reward, stateKey(current), terminal, null);
             if (agent.decisions() % 600 == 0) save();
         }
         previous = null;
@@ -596,7 +620,7 @@ public final class GameBotClient implements ClientModInitializer {
         pendingHits.removeIf(hit -> combatTick - hit.tick() > 20);
         for (HitSample hit : pendingHits) {
             if (hit.target().getHealth() < hit.health()) {
-                hitBonuses += CombatRewards.bonus(hit.distance(), hit.charge(), hit.critical());
+                hitBonuses += 1 + CombatRewards.bonus(hit.distance(), hit.charge(), hit.critical());
                 swordCycle.hit();
                 pendingHits.clear();
                 return;

@@ -47,11 +47,11 @@ public final class DuelPolicy {
 
     public static double pursuitReward(double previous, double current, SwordCycle.Phase phase, int ticks) {
         boolean wasVisible = Double.isFinite(previous), visible = Double.isFinite(current);
-        if (!visible) return wasVisible ? -1.0 : -0.12 * ticks / 4.0;
-        if (!wasVisible) return 0.25 - Math.min(0.4, Math.max(0, current - 4.0) * 0.08);
-        double progress = Math.max(-0.5, Math.min(0.5, previous - current));
-        if (progress < 0 && previous <= 4.2 && current <= 4.2
-            && (phase == SwordCycle.Phase.EXIT || phase == SwordCycle.Phase.RECHARGE)) progress *= 0.2;
-        return progress * 0.5 - Math.min(0.4, Math.max(0, current - 4.0) * 0.08) * ticks / 4.0;
+        if (!visible) return wasVisible ? -0.5 : -0.12 * ticks / 4.0;
+        if (!wasVisible || phase == SwordCycle.Phase.EXIT || phase == SwordCycle.Phase.RECHARGE) return 0;
+        // Only progress toward the attack band earns shaping reward. Holding the band earns zero.
+        double before = Math.min(8, Math.max(0, previous - 3.05));
+        double after = Math.min(8, Math.max(0, current - 3.05));
+        return Math.max(-0.5, Math.min(0.5, before - after)) * 0.25;
     }
 }

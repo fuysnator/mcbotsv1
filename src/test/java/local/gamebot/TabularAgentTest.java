@@ -5,7 +5,8 @@ import java.util.Random;
 
 public final class TabularAgentTest {
     public static void main(String[] args) throws Exception {
-        if (DuelTiming.STEP_TICKS != 1) throw new AssertionError("Decisions must run every tick");
+        if (DuelTiming.STEP_TICKS != 1 || DuelTiming.DECISIONS_PER_TICK != 2)
+            throw new AssertionError("Two decisions per game tick");
         TrainingHistoryTest.run();
         GlobalLearningTest.run();
         BotLeaderboardTest.run();
@@ -41,15 +42,39 @@ public final class TabularAgentTest {
         if (cycle.step(3.5, 0.3F, 4) <= 0 || cycle.phase() != SwordCycle.Phase.RECHARGE)
             throw new AssertionError("Disengage reward");
         cycle.step(3.5, 1, 4);
-        if (cycle.phase() != SwordCycle.Phase.READY || cycle.step(2.9, 1, 4) <= 0)
+        if (cycle.phase() != SwordCycle.Phase.READY || cycle.step(2.9, 1, 4) > 0)
             throw new AssertionError("Charged reentry reward");
+        cycle.reset();
+        double stationary = 0;
+        for (int i = 0; i < 200; i++) {
+            stationary += cycle.step(2.95, 1, 1);
+            stationary += DuelPolicy.pursuitReward(2.95, 2.95, cycle.phase(), 1);
+        }
+        if (stationary > 0) throw new AssertionError("Stationary reward farming");
+        cycle.hit();
+        if (cycle.step(3.5, 0.5F, 1) <= 0) throw new AssertionError("Confirmed hit exit reward");
+        cycle.step(2.9, 0.5F, 1);
+        if (cycle.step(3.5, 0.5F, 1) > 0) throw new AssertionError("Repeated exit reward farming");
         var pursuit = new DuelPolicy();
         for (var phase : SwordCycle.Phase.values()) {
             for (int bearing : new int[] {0, 1, 2, 3, 4, 5, 6, 9}) {
                 for (double range : new double[] {2.0, 2.5, 3.05, 3.4, 3.8, 4.0, 5, 20, Double.POSITIVE_INFINITY}) {
                     boolean[] allowed = pursuit.options(bearing, range, phase, false);
+                    var masks = DuelDecisions.split(allowed, Double.isFinite(range) && bearing != 9);
+                    boolean headFound = false, bodyFound = false;
                     boolean found = false;
                     for (int i = 0; i < allowed.length; i++) {
+                        if (masks.head()[i]) {
+                            headFound = true;
+                            var a = TabularAgent.ACTIONS.get(i);
+                            if (a.forward() != 0 || a.strafe() != 0 || a.attack() || a.jump() || a.sprint())
+                                throw new AssertionError("Head decision contains body controls");
+                        }
+                        if (masks.body()[i]) {
+                            bodyFound = true;
+                            var a = TabularAgent.ACTIONS.get(i);
+                            if (a.yaw() != 0 || a.pitch() != 0) throw new AssertionError("Body decision contains look controls");
+                        }
                         if (!allowed[i]) continue;
                         found = true;
                         var action = TabularAgent.ACTIONS.get(i);
@@ -61,6 +86,7 @@ public final class TabularAgentTest {
                             throw new AssertionError("Retreat while pursuing");
                     }
                     if (!found) throw new AssertionError("No valid duel actions");
+                    if (!headFound || !bodyFound) throw new AssertionError("Missing split decision");
                 }
             }
         }
