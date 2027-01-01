@@ -25,7 +25,7 @@ public final class TabularAgent {
     private static final double GAMMA = Math.pow(0.94, DuelTiming.STEP_TICKS / 4.0);
     private static final int REPLAY_CAPACITY = 12000;
     private static final int REPLAY_WARMUP = 32;
-    private record Experience(String state, int action, double reward, String next, boolean terminal, boolean[] allowed) {}
+    private record Experience(String state, int action, double reward, String next, boolean terminal, boolean[] allowed, double discount) {}
     private final Map<String, double[]> values = new HashMap<>();
     private final Map<String, PriorityReplay<Experience>> replays = new HashMap<>();
     private NeuralValue neural;
@@ -323,7 +323,14 @@ public final class TabularAgent {
     }
 
     public void learn(String state, int action, double reward, String next, boolean terminal, boolean[] nextAllowed) {
-        double error = update(state, action, reward, next, terminal, nextAllowed, 1);
+        learn(state, action, reward, next, terminal, nextAllowed, 1);
+    }
+
+    static double discount() { return GAMMA; }
+    public void learn(String state, int action, double reward, String next, boolean terminal, boolean[] nextAllowed, int ticks) {
+        if (ticks < 1 || ticks > 10) throw new IllegalArgumentException("Invalid return horizon");
+        double discount = Math.pow(GAMMA, ticks);
+        double error = update(state, action, reward, next, terminal, nextAllowed, 1, discount);
         if (replayUpdates == 0) return;
         int separator = state.indexOf(',');
         String task = separator < 0 ? state : state.substring(0, separator);
@@ -333,16 +340,16 @@ public final class TabularAgent {
         if (replay.size() >= REPLAY_WARMUP) {
             for (int i = 0; i < replayUpdates; i++) {
                 var sample = replay.sample(random); Experience e = sample.value();
-                double td = update(e.state, e.action, e.reward, e.next, e.terminal, e.allowed, sample.weight());
+                double td = update(e.state, e.action, e.reward, e.next, e.terminal, e.allowed, sample.weight(), e.discount);
                 replay.update(sample.slot(), td);
             }
         }
-        replay.add(new Experience(state, action, reward, next, terminal, nextAllowed == null ? null : nextAllowed.clone()), error);
+        replay.add(new Experience(state, action, reward, next, terminal, nextAllowed == null ? null : nextAllowed.clone(), discount), error);
     }
 
-    private double update(String state, int action, double reward, String next, boolean terminal, boolean[] nextAllowed, double weight) {
+    private double update(String state, int action, double reward, String next, boolean terminal, boolean[] nextAllowed, double weight, double discount) {
         if (neuralEnabled && state.startsWith("DUEL,")) {
-            double error = neural.learn(state, action, reward, next, terminal, nextAllowed, weight, GAMMA);
+            double error = neural.learn(state, action, reward, next, terminal, nextAllowed, weight, discount);
             updates++; return error;
         }
         double[] row = values.computeIfAbsent(state, ignored -> new double[ACTIONS.size()]);
@@ -355,7 +362,7 @@ public final class TabularAgent {
                 if (nextAllowed == null || nextAllowed[i]) future = Math.max(future, nextRow[i]);
             if (!Double.isFinite(future)) throw new IllegalArgumentException("No available actions");
         }
-        double error = reward + GAMMA * future - row[action];
+        double error = reward + discount * future - row[action];
         row[action] += ALPHA * weight * error;
         updates++;
         return Math.abs(error);
@@ -363,15 +370,15 @@ public final class TabularAgent {
 
     public void save(Path path) throws IOException {
         Files.createDirectories(path.getParent());
-        List<String> lines = new ArrayList<>();
-        lines.add("gamebot-q-v1\t" + decisions + "\t" + explorationAge);
-        for (var entry : values.entrySet()) {
-            StringBuilder line = new StringBuilder(entry.getKey());
-            for (double value : entry.getValue()) line.append('\t').append(value);
-            lines.add(line.toString());
-        }
         Path temporary = path.resolveSibling(path.getFileName() + ".tmp");
-        Files.write(temporary, lines, StandardCharsets.UTF_8);
+        try (var writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
+            writer.write("gamebot-q-v1\t" + decisions + "\t" + explorationAge); writer.newLine();
+            for (var entry : values.entrySet()) {
+                StringBuilder line = new StringBuilder(entry.getKey());
+                for (double value : entry.getValue()) line.append('\t').append(value);
+                writer.write(line.toString()); writer.newLine();
+            }
+        }
         try {
             Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException e) {
@@ -382,20 +389,23 @@ public final class TabularAgent {
 
     public void load(Path path) throws IOException {
         NeuralValue loadedNeural = NeuralValue.load(path);
-        neural = loadedNeural != null ? loadedNeural : (neuralEnabled ? new NeuralValue() : null);
-        if (!Files.exists(path)) return;
-        List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
-        if (lines.isEmpty()) throw new IOException("Empty model");
-        String[] header = lines.get(0).split("\t");
-        if ((header.length != 2 && header.length != 3) || !header[0].equals("gamebot-q-v1")) throw new IOException("Unknown model format");
+        if (!Files.exists(path)) {
+            neural = loadedNeural != null ? loadedNeural : (neuralEnabled ? new NeuralValue() : null);
+            return;
+        }
         Map<String, double[]> loaded = new HashMap<>();
-        try {
+        try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            String first = reader.readLine();
+            if (first == null) throw new IOException("Empty model");
+            String[] header = first.split("\t");
+            if ((header.length != 2 && header.length != 3) || !header[0].equals("gamebot-q-v1")) throw new IOException("Unknown model format");
             long loadedDecisions = Long.parseLong(header[1]);
             if (loadedDecisions < 0) throw new NumberFormatException();
             double loadedAge = header.length == 3 ? Double.parseDouble(header[2]) : loadedDecisions;
             if (!Double.isFinite(loadedAge) || loadedAge < 0) throw new NumberFormatException();
-            for (int i = 1; i < lines.size(); i++) {
-                String[] fields = lines.get(i).split("\t");
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String[] fields = line.split("\t");
                 if (fields.length != ACTIONS.size() + 1 && fields.length != V13_ACTION_COUNT + 1
                     && fields.length != 21 && fields.length != 31 && fields.length != 38)
                     throw new NumberFormatException();
@@ -408,6 +418,7 @@ public final class TabularAgent {
             }
             values.clear();
             values.putAll(loaded);
+            neural = loadedNeural != null ? loadedNeural : (neuralEnabled ? new NeuralValue() : null);
             replays.clear();
             updates = 0;
             decisions = loadedDecisions;

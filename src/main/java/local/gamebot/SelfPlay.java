@@ -83,6 +83,7 @@ final class SelfPlay {
         long numberA, numberB;
         boolean enabled;
         boolean trainB = true;
+        boolean evaluation;
         final SelfPlayScore score = new SelfPlayScore();
         ArenaNpc a, b;
         NpcBrain brainA, brainB;
@@ -135,7 +136,7 @@ final class SelfPlay {
             if (arena.brainA != null) {
                 arena.brainA.setAimAssist(aimAssist); arena.brainB.setAimAssist(aimAssist);
                 arena.brainA.setSmoothing(smoothing); arena.brainB.setSmoothing(smoothing);
-                arena.brainA.setTraining(training); arena.brainB.setTraining(training);
+                arena.brainA.setTraining(training && !arena.evaluation); arena.brainB.setTraining(training && arena.trainB);
             }
         }
         if (freeze) policy.flush();
@@ -323,13 +324,15 @@ final class SelfPlay {
         a.brainA.setOpponent(-1, null);
         int stage = focus != 0 ? 0 : automaticCurriculum ? curriculum.stage() : 3;
         TabularAgent frozen = null;
-        if (stage == 2 || (stage == 3 && automaticCurriculum && a.score.rounds % 3 == 0))
+        a.evaluation = training && focus == 0 && automaticCurriculum && stage >= 2 && a.score.rounds % 10 == 9;
+        if (a.evaluation) { frozen = curriculum.benchmark(); if (frozen == null) a.evaluation = false; }
+        if (frozen == null && (stage == 2 || (stage == 3 && automaticCurriculum && a.score.rounds % 3 == 0)))
             frozen = curriculum.opponent(policy, a.id + a.score.rounds);
         if (stage == 0 || stage == 1) a.brainB.setOpponent(stage, null);
         else if (stage == 2 && frozen == null) a.brainB.setOpponent(1, null);
         else a.brainB.setOpponent(-1, frozen);
-        a.trainB = stage == 3 && frozen == null;
-        a.brainA.start(training); a.brainB.start(training && a.trainB);
+        a.trainB = stage == 3 && frozen == null && !a.evaluation;
+        a.brainA.start(training && !a.evaluation); a.brainB.start(training && a.trainB);
     }
 
     boolean allowDamage(ServerPlayerEntity victim, DamageSource source) {
@@ -394,7 +397,7 @@ final class SelfPlay {
         if (a.brainA == null || a.brainB == null) return;
         long now = System.currentTimeMillis() / 1000;
         var ma = a.brainA.metrics(); var mb = a.brainB.metrics();
-        history.add(now, ma.minus(a.previousA));
+        if (!a.evaluation) history.add(now, ma.minus(a.previousA));
         if (a.trainB) history.add(now, mb.minus(a.previousB));
         a.previousA = ma; a.previousB = mb;
     }
@@ -448,7 +451,8 @@ final class SelfPlay {
         a.score.bestA = Math.max(a.score.bestA, a.brainA.bestCombo());
         a.score.bestB = Math.max(a.score.bestB, a.brainB.bestCombo());
         a.score.record(a.result, ca, cb);
-        if (training) curriculum.record(a.result, a.brainA.skillScores(), policy, automaticCurriculum && policy.focus() == 0);
+        if (a.evaluation && training) curriculum.recordEvaluation(a.result);
+        else if (training) curriculum.record(a.result, a.brainA.skillScores(), policy, automaticCurriculum && policy.focus() == 0);
         String outcome = a.result == 2 ? "timeout" : (a.result == 0 ? a.a : a.b).getName().getString() + " wins";
         broadcast(server, String.format(Locale.ROOT, "Arena #%d round %d: %s | %s %+.2f carrots | %s %+.2f carrots",
             a.id, a.score.rounds, outcome, a.a.getName().getString(), ca, a.b.getName().getString(), cb));

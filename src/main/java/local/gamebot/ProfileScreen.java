@@ -111,6 +111,8 @@ final class ProfileScreen extends Screen {
                 d.fill(l + 4, y + 12, r - 4, y + 16, DARK);
                 d.fill(l + 4, y + 12, l + 4 + (int) ((r - l - 8) * Math.max(0, Math.min(1, scores[i]))), y + 16, TEAL);
             }
+            text(d, data.evaluations() == 0 ? "Benchmark starts at saved-opponent stage"
+                : "Fixed benchmark  " + percent(data.evaluationWins()) + " wins  ·  " + data.evaluations() + " tests", l + 4, 174, MUTED);
             button(d, "Practice: " + FOCUS[Math.max(0, Math.min(3, focus))], l, height - 45, 115, false);
             button(d, "Apply", r - 70, height - 45, 70, true);
             button(d, "Refresh", r - 145, height - 45, 70, false);

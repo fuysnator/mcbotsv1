@@ -401,10 +401,11 @@ public final class GameBotArena implements ModInitializer {
     private void sendProfiles(ServerPlayerEntity player, boolean open, String message) {
         if (profiles == null || !ServerPlayNetworking.canSend(player, ProfilePayload.ID)) return;
         try {
-            Curriculum.Report report = selfPlay == null ? new Curriculum.Report(0, 0, 0, new SkillScores.Snapshot(0, 0, 0, 0, 0)) : selfPlay.curriculumReport();
+            Curriculum.Report report = selfPlay == null ? new Curriculum.Report(0, 0, 0, new SkillScores.Snapshot(0, 0, 0, 0, 0), 0, 0) : selfPlay.curriculumReport();
             ServerPlayNetworking.send(player, new ProfilePayload(open, profiles.active(), profiles.names(), training,
                 neural, automaticCurriculum, focus, replayUpdates, explorationPercent, aimAssist, smoothing, delay, timeout,
                 report.stage(), report.rounds(), report.wins(), report.skills().aim(), report.skills().move(), report.skills().timing(),
+                report.evaluations(), report.evaluationWins(),
                 message.substring(0, Math.min(160, message.length()))));
         } catch (IOException e) { System.err.println("[BotLearn] Could not list profiles: " + e); }
     }

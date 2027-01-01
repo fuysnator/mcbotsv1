@@ -53,6 +53,7 @@ public final class GameBotClient implements ClientModInitializer {
     private final DecisionHud hud = new DecisionHud();
     private final ControlSmoother smoother = new ControlSmoother();
     private final OpponentMemory memory = new OpponentMemory();
+    private final DuelReturns returns = new DuelReturns();
     private TabularAgent.Action appliedAction;
     private final Set<Long> visited = new HashSet<>();
     private Path model = FabricLoader.getInstance().getConfigDir().resolve("gamebot-q.tsv");
@@ -309,7 +310,7 @@ public final class GameBotClient implements ClientModInitializer {
 
     private ProfilePayload localSnapshot(String message) throws IOException {
         return new ProfilePayload(false, profiles.active(), profiles.names(), training, agent.neuralEnabled(), false, 0, agent.replayUpdates(),
-            agent.explorationPercent(), aimAssist, smoother.percent(), 0, 0, -1, 0, 0, 0, 0, 0, message);
+            agent.explorationPercent(), aimAssist, smoother.percent(), 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, message);
     }
 
     private void handleLocalProfile(ProfileRequest request) {
@@ -330,7 +331,7 @@ public final class GameBotClient implements ClientModInitializer {
                     profiles.activate(id);
                     model = profiles.model(id); agent = replacement; canSave = true;
                     applyLocalProfileSettings(settings);
-                    previous = null; pendingHits.clear(); hitBonuses = 0;
+                    previous = null; returns.clear(); pendingHits.clear(); hitBonuses = 0;
                     smoother.reset(); swordCycle.reset(); duelPolicy.reset(); stepTicks = 0;
                 }
                 message = "Active profile: " + id;
@@ -341,7 +342,7 @@ public final class GameBotClient implements ClientModInitializer {
                     throw new IllegalArgumentException("Settings are outside their allowed ranges.");
                 training = request.training(); agent.setReplayUpdates(request.replay()); agent.setExplorationPercent(request.explore());
                 agent.setNeuralEnabled(request.neural());
-                aimAssist = request.aim(); smoother.setPercent(request.smooth()); agent.clearReplay(); previous = null;
+                aimAssist = request.aim(); smoother.setPercent(request.smooth()); agent.clearReplay(); previous = null; returns.clear();
                 profiles.saveSettings(profiles.active(), localProfileSettings()); message = "Settings saved.";
             } else message = "Settings refreshed.";
         } catch (IOException | IllegalArgumentException e) {
@@ -358,6 +359,7 @@ public final class GameBotClient implements ClientModInitializer {
             aimAssist = percent;
             agent.clearReplay();
             previous = null;
+            returns.clear();
             stepTicks = 0;
         }
         return learningSettings(agent.replayUpdates(), agent.explorationPercent());
@@ -367,6 +369,7 @@ public final class GameBotClient implements ClientModInitializer {
         smoother.setPercent(percent);
         agent.clearReplay();
         previous = null;
+        returns.clear();
         stepTicks = 0;
         return learningSettings(agent.replayUpdates(), agent.explorationPercent());
     }
@@ -395,6 +398,7 @@ public final class GameBotClient implements ClientModInitializer {
         mode = next;
         playerName = name;
         previous = null;
+        returns.clear();
         visited.clear();
         arrived = false;
         stepTicks = 0;
@@ -430,6 +434,7 @@ public final class GameBotClient implements ClientModInitializer {
         }
         previous = null;
         mode = Mode.OFF;
+        returns.clear();
         if (localControl) hud.enable(false);
         localControl = false;
         pendingHits.clear();
@@ -504,6 +509,7 @@ public final class GameBotClient implements ClientModInitializer {
             release(client);
             // Discard the partial step while a menu is open.
             previous = null;
+            returns.clear();
             pendingHits.clear();
             hitBonuses = 0;
             stepTicks = 0;
@@ -734,8 +740,8 @@ public final class GameBotClient implements ClientModInitializer {
                 String base = stateKey(current), head = DuelDecisions.headKey(base), body = DuelDecisions.bodyKey(base);
                 agent.seedFrom(head, base);
                 agent.seedFrom(body, base);
-                agent.learn(previousHeadState, headIndex, reward, head, terminal, masks.head());
-                agent.learn(previousState, actionIndex, reward, body, terminal, masks.body());
+                returns.add(new DuelReturns.Step(previousHeadState, headIndex, previousState, actionIndex, reward,
+                    head, body, masks.head(), masks.body(), terminal), agent);
             } else agent.learn(previousState, actionIndex, reward, stateKey(current), terminal, null);
             if (agent.decisions() % 600 == 0) save();
         }

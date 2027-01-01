@@ -30,6 +30,7 @@ public final class NpcBrain {
     private final ControlSmoother smoother = new ControlSmoother();
     private final OpponentMemory memory = new OpponentMemory();
     private final SkillScores skills = new SkillScores();
+    private final DuelReturns returns = new DuelReturns();
     private TabularAgent frozen;
     private int drill = -1;
     private long drillTick;
@@ -106,7 +107,7 @@ public final class NpcBrain {
     public void resetLearningState() {
         previous = null;
         hitReward = lastReward = roundCarrots = 0;
-        cycle.reset(); combo.reset(); policy.reset(); smoother.reset(); memory.clear();
+        cycle.reset(); combo.reset(); policy.reset(); smoother.reset(); memory.clear(); returns.clear();
     }
 
     public void configureLearning(int replay, int exploration) {
@@ -128,6 +129,7 @@ public final class NpcBrain {
             aimAssist = percent;
             modelOwner.agent.clearReplay();
             previous = null;
+            returns.clear();
         }
     }
 
@@ -135,6 +137,7 @@ public final class NpcBrain {
         if (smoother.percent() != percent) {
             smoother.setPercent(percent);
             previous = null;
+            returns.clear();
             modelOwner.agent.clearReplay();
         }
     }
@@ -143,6 +146,7 @@ public final class NpcBrain {
         this.training = training && drill < 0 && frozen == null;
         running = true;
         previous = null;
+        returns.clear();
         hitReward = 0;
         lastReward = 0;
         roundCarrots = 0;
@@ -159,6 +163,7 @@ public final class NpcBrain {
         if (training == value) return;
         training = value;
         previous = null;
+        returns.clear();
         if (modelOwner == this) save();
     }
 
@@ -172,6 +177,7 @@ public final class NpcBrain {
         running = false;
         smoother.reset();
         previous = null;
+        returns.clear();
         bot.releaseInput();
         if (checkpoint) save();
         return roundCarrots;
@@ -204,7 +210,7 @@ public final class NpcBrain {
             actionIndex = DrillPolicy.body(drill, drillTick++);
         } else {
             TabularAgent chooser = frozen == null ? modelOwner.agent : frozen;
-            if (frozen == null) {
+            if (frozen == null && training) {
                 chooser.seedFrom(previousHeadState, base); chooser.seedFrom(previousState, base);
             }
             headIndex = chooser.choose(previousHeadState, training, true, masks.head(),
@@ -339,8 +345,8 @@ public final class NpcBrain {
             String base = key(current), head = DuelDecisions.headKey(base), body = DuelDecisions.bodyKey(base);
             modelOwner.agent.seedFrom(head, base);
             modelOwner.agent.seedFrom(body, base);
-            modelOwner.agent.learn(previousHeadState, headIndex, reward, head, terminal, masks.head());
-            modelOwner.agent.learn(previousState, actionIndex, reward, body, terminal, masks.body());
+            returns.add(new DuelReturns.Step(previousHeadState, headIndex, previousState, actionIndex, reward,
+                head, body, masks.head(), masks.body(), terminal), modelOwner.agent);
             if (System.nanoTime() - modelOwner.lastCheckpointNanos >= 30_000_000_000L) save();
         }
     }

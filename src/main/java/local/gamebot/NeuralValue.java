@@ -64,9 +64,14 @@ final class NeuralValue {
         float[] h = hidden(state, input), x = features(state);
         double future = 0;
         if (!terminal) {
-            float[] nextH = hidden(next, targetInput); future = Double.NEGATIVE_INFINITY;
-            for (int a = 0; a < actions; a++) if (allowed == null || allowed[a]) future = Math.max(future, value(nextH, targetOutput[a]));
-            if (!Double.isFinite(future)) future = 0;
+            // Select with the online network and evaluate with the lagged network.
+            float[] online = hidden(next, input), target = hidden(next, targetInput);
+            int best = -1; float bestValue = Float.NEGATIVE_INFINITY;
+            for (int a = 0; a < actions; a++) if (allowed == null || allowed[a]) {
+                float q = value(online, output[a]);
+                if (q > bestValue) { bestValue = q; best = a; }
+            }
+            future = best < 0 ? 0 : value(target, targetOutput[best]);
         }
         double target = Math.max(-25, Math.min(25, reward + gamma * future));
         double error = target - value(h, output[action]);
