@@ -2,13 +2,13 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.25.0 mod JAR](dist/minecraft-game-bot-1.25.0.jar) can be installed directly.
+The included [1.26.0 mod JAR](dist/minecraft-game-bot-1.26.0.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.25.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.26.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
 
 Repeated clicks now incur escalating carrot penalties. Uncharged attempts cost 1.5–3.5 carrots, with up to 3 additional carrots for rapid repeats. Confirmed hits no longer refund the click penalty.
 
@@ -93,7 +93,7 @@ These commands run in your Minecraft client and work without BotLearn on the ser
 | `/gamebot control <player>` or `/gamebot duel <player>` | Train sword duels against a visible player or NPC. |
 | `/gamebot control` | Control the current player against nearby hostile mobs. |
 | `/gamebot follow <player>` | Follow a visible player. |
-| `/gamebot go <x> <z>` | Move toward coordinates. |
+| `/gamebot go <x> <z>` | Move toward coordinates. Noncombat practice rewards actual sprint progress toward the goal. |
 | `/gamebot learn on` / `off` | Enable learning or use the saved policy. Stops the current mode. |
 | `/gamebot learn replay <0-16>` | Set extra replay updates per decision. |
 | `/gamebot learn aimassist <0-100>` | Set the strength of the optional aim correction. |

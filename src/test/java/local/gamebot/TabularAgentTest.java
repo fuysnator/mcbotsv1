@@ -7,6 +7,19 @@ public final class TabularAgentTest {
     public static void main(String[] args) throws Exception {
         LearningProfilesTest.run();
         TrainingUpgradeTest.run();
+        if (MovementPractice.sprintBonus(10, 9.7, true) <= 0
+            || MovementPractice.sprintBonus(10, 10, true) != 0
+            || MovementPractice.sprintBonus(10, 9, false) != 0
+            || MovementPractice.sprintBonus(10, 9, true) > .2)
+            throw new AssertionError("Sprint movement reward");
+        var movement = MovementPractice.actions();
+        boolean canSprint = false;
+        for (int i = 0; i < movement.length; i++) if (movement[i]) {
+            var a = TabularAgent.ACTIONS.get(i);
+            if (a.attack() || a.use()) throw new AssertionError("Non-movement action");
+            canSprint |= a.sprint();
+        }
+        if (!canSprint) throw new AssertionError("Missing sprint action");
         var clicks = new ClickDiscipline();
         if (clicks.penalty(0, 1) != 0 || clicks.penalty(10, .5f) < 2)
             throw new AssertionError("Click discipline cooldown");

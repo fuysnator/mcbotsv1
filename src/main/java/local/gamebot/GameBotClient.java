@@ -44,7 +44,7 @@ public final class GameBotClient implements ClientModInitializer {
     private enum Mode { OFF, DUEL, CONTROL, FOLLOW, GO }
     private record Observation(String state, LivingEntity target, double distance,
                                float targetHealth, float health, double x, double z,
-                               double combatRange, float charge, int bearing, DuelAim.Sample aim) {}
+                               double combatRange, float charge, int bearing, DuelAim.Sample aim, boolean sprinting) {}
     private record HitSample(LivingEntity target, float health, double distance, float charge,
                              boolean critical, double aimError, long tick) {}
 
@@ -576,13 +576,15 @@ public final class GameBotClient implements ClientModInitializer {
                 actionIndex = agent.choose(previousState, training, true, masks.body(), null, STEP_TICKS / 4.0);
             } else {
                 previousState = base;
-                actionIndex = agent.choose(previousState, training, false);
+                actionIndex = mode == Mode.GO ? agent.choose(previousState, training, false, MovementPractice.actions())
+                    : agent.choose(previousState, training, false);
             }
             previous = current;
             var action = TabularAgent.ACTIONS.get(actionIndex);
             var look = masks == null ? action : TabularAgent.ACTIONS.get(headIndex);
             if (hud.enabled() && combatTick % 4 == 0)
-                hud.accept(masks == null ? agent.describe(previousState, actionIndex, (float) lastReward, false)
+                hud.accept(masks == null ? agent.describe(previousState, actionIndex, (float) lastReward, false,
+                    mode == Mode.GO ? MovementPractice.actions() : null)
                     : agent.describePair(previousState, headIndex, actionIndex, (float) lastReward, masks.head(), masks.body()));
             boolean spyglass = client.options.getPerspective().isFirstPerson()
                 && client.player.isUsingSpyglass();
@@ -710,8 +712,10 @@ public final class GameBotClient implements ClientModInitializer {
                 + ",Y," + (aim == null ? 0 : DuelAim.errorBand(aim.yawError()))
                 + ",V," + (aim == null ? 0 : DuelAim.errorBand(aim.pitchError()));
         }
+        if (mode == Mode.GO) state += ",SPRINT," + (player.isSprinting() ? 1 : 0);
         return new Observation(state, target, distance, target == null ? 0 : target.getHealth(),
-            player.getHealth() + player.getAbsorptionAmount(), player.getX(), player.getZ(), combatRange, charge, bearing, aim);
+            player.getHealth() + player.getAbsorptionAmount(), player.getX(), player.getZ(), combatRange, charge, bearing, aim,
+            player.isSprinting());
     }
 
     private String stateKey(Observation observation) {
@@ -750,6 +754,8 @@ public final class GameBotClient implements ClientModInitializer {
             double progress = MathHelper.clamp(previous.distance - current.distance, -0.5, 0.5);
             reward += progress * 0.5;
         }
+        if (mode == Mode.GO)
+            reward += MovementPractice.sprintBonus(previous.distance, current.distance, current.sprinting);
         if (previous.target != null && ticksSinceAttack <= 16) {
             float remaining = previous.target.getHealth();
             reward += Math.max(0, previous.targetHealth - remaining);
@@ -774,7 +780,8 @@ public final class GameBotClient implements ClientModInitializer {
                 agent.seedFrom(body, base);
                 returns.add(new DuelReturns.Step(previousHeadState, headIndex, previousState, actionIndex, reward,
                     head, body, masks.head(), masks.body(), terminal), agent);
-            } else agent.learn(previousState, actionIndex, reward, stateKey(current), terminal, null);
+            } else agent.learn(previousState, actionIndex, reward, stateKey(current), terminal,
+                mode == Mode.GO ? MovementPractice.actions() : null);
             if (agent.decisions() % 600 == 0) save();
         }
         previous = null;
