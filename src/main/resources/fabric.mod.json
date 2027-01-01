@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "gamebot",
+  "version": "1.11.0",
+  "name": "Game Bot",
+  "description": "Duel learning and arena control for Minecraft 1.21.11.",
+  "environment": "*",
+  "mixins": ["gamebot.mixins.json"],
+  "entrypoints": {
+    "main": ["local.gamebot.GameBotArena"],
+    "client": ["local.gamebot.GameBotClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.6",
+    "minecraft": "1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

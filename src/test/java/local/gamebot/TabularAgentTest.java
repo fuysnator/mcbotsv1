@@ -1,0 +1,146 @@
+package local.gamebot;
+
+import java.nio.file.Files;
+import java.util.Random;
+
+public final class TabularAgentTest {
+    public static void main(String[] args) throws Exception {
+        TrainingHistoryTest.run();
+        var combo = new ComboMeter();
+        if (combo.dealt(10) != 0 || combo.dealt(20) != 1 || combo.dealt(30) != 2 || combo.best() != 3)
+            throw new AssertionError("Combo rewards");
+        if (combo.taken(31) != -0.5 || combo.taken(31) != 0 || combo.taken(40) != -1.5
+            || combo.taken(50) != -2.5 || combo.takenAt(71) != 0)
+            throw new AssertionError("Combo penalties and expiry");
+        combo.dealt(72); combo.taken(73);
+        if (combo.dealt(74) != 0 || combo.takenAt(74) != 0) throw new AssertionError("Combo interruption");
+        if (!BotNames.arena(1, true).equals("larrythegreate1")
+            || !BotNames.arena(1, false).equals("larrythegreate2")
+            || BotNames.arena(100, false).length() > 16) throw new AssertionError("Bot names");
+        if (SelfPlayScore.bonus(0, true) != 5 || SelfPlayScore.bonus(0, false) != -5
+            || SelfPlayScore.bonus(1, true) != -5 || SelfPlayScore.bonus(1, false) != 5
+            || SelfPlayScore.bonus(2, true) != 0) throw new AssertionError("Self-play bonuses");
+        var score = new SelfPlayScore();
+        score.record(0, 7.5, -6); score.record(1, -3, 8); score.record(2, 0.5, -1);
+        if (score.rounds != 3 || score.winsA != 1 || score.winsB != 1 || score.draws != 1
+            || score.carrotsA != 5 || score.carrotsB != 1) throw new AssertionError("Self-play totals");
+        if (CombatRewards.bonus(3.0, 1.0F) != 6) throw new AssertionError("Perfect charged hit bonus");
+        if (CombatRewards.bonus(3.0, 0.5F) != 2) throw new AssertionError("Reach bonus");
+        if (CombatRewards.bonus(2.0, 1.0F) != 2) throw new AssertionError("Charge bonus");
+        if (CombatRewards.bonus(3.1, 0.98F) != 0) throw new AssertionError("No bonus outside thresholds");
+        if (CombatRewards.bonus(3.0, 1.0F, true) != 10) throw new AssertionError("Critical hit bonus");
+        var cycle = new SwordCycle();
+        if (cycle.step(2.4, 1, 4) >= 0) throw new AssertionError("Close-range penalty");
+        cycle.step(2.8, 1, 4);
+        cycle.step(2.8, 1, 4);
+        if (cycle.step(2.8, 1, 4) >= 0) throw new AssertionError("Linger penalty");
+        cycle.hit();
+        if (cycle.step(3.5, 0.3F, 4) <= 0 || cycle.phase() != SwordCycle.Phase.RECHARGE)
+            throw new AssertionError("Disengage reward");
+        cycle.step(3.5, 1, 4);
+        if (cycle.phase() != SwordCycle.Phase.READY || cycle.step(2.9, 1, 4) <= 0)
+            throw new AssertionError("Charged reentry reward");
+        var pursuit = new DuelPolicy();
+        for (var phase : SwordCycle.Phase.values()) {
+            for (int bearing : new int[] {0, 1, 2, 3, 4, 5, 6, 9}) {
+                for (double range : new double[] {2.0, 2.5, 3.05, 3.4, 3.8, 4.0, 5, 20, Double.POSITIVE_INFINITY}) {
+                    boolean[] allowed = pursuit.options(bearing, range, phase, false);
+                    boolean found = false;
+                    for (int i = 0; i < allowed.length; i++) {
+                        if (!allowed[i]) continue;
+                        found = true;
+                        var action = TabularAgent.ACTIONS.get(i);
+                        if (action.use()) throw new AssertionError("Duel used an item");
+                        if (Double.isFinite(range) && bearing != 9 && action.attack())
+                            throw new AssertionError("Attacked without aiming at the player");
+                        if (range > 4 && Double.isFinite(range) && bearing >= 2 && bearing <= 4
+                            && ((action.forward() <= 0 && action.yaw() == 0 && action.pitch() == 0) || action.strafe() != 0))
+                            throw new AssertionError("Retreat while pursuing");
+                    }
+                    if (!found) throw new AssertionError("No valid duel actions");
+                }
+            }
+        }
+        if (DuelPolicy.pursuitReward(3, Double.POSITIVE_INFINITY, SwordCycle.Phase.SEEK) >= 0
+            || DuelPolicy.pursuitReward(7, 6, SwordCycle.Phase.SEEK)
+                <= DuelPolicy.pursuitReward(6, 7, SwordCycle.Phase.SEEK))
+            throw new AssertionError("Pursuit rewards");
+        boolean[] aimedActions = pursuit.options(3, 2.9, SwordCycle.Phase.SEEK, true);
+        boolean canHit = false;
+        for (int i = 0; i < aimedActions.length; i++)
+            canHit |= aimedActions[i] && TabularAgent.ACTIONS.get(i).attack();
+        if (!canHit) throw new AssertionError("Aimed sword attacks unavailable");
+        double scale = MouseQuantizer.scale(0.5, false);
+        if (Math.abs(scale - 1.0) > 0.000001) throw new AssertionError("Default sensitivity scale");
+        if (MouseQuantizer.counts(0.43f, scale) != 3) throw new AssertionError("Whole mouse counts");
+        var whole = MouseQuantizer.wholeStep(scale);
+        if (whole == null || whole.counts() != 20 || whole.degrees() != 3)
+            throw new AssertionError("Default whole-degree step");
+        if (MouseQuantizer.wholeUnits(24, whole) != 8 || MouseQuantizer.wholeUnits(-15, whole) != -5)
+            throw new AssertionError("Whole-degree action units");
+        if (DuelAim.assistUnits(90, whole, 10) != 1 || DuelAim.assistUnits(-90, whole, 100) != -4
+            || DuelAim.assistUnits(90, whole, 0) != 0 || DuelAim.assistUnits(2, whole, 10) != 0)
+            throw new AssertionError("Bounded whole-degree aim assistance");
+        if (DuelAim.improvement(new DuelAim.Sample(20, 0, false), new DuelAim.Sample(5, 0, true)) <= 0
+            || DuelAim.improvement(new DuelAim.Sample(5, 0, true), new DuelAim.Sample(20, 0, false)) >= 0)
+            throw new AssertionError("Aim improvement reward");
+        if (DuelAim.improvement(new DuelAim.Sample(30, 0, false), new DuelAim.Sample(27, 0, false), whole, 10) > 0.00001)
+            throw new AssertionError("Assistance alone earned aim improvement reward");
+        boolean[] aiming = pursuit.options(3, 5, SwordCycle.Phase.SEEK, false);
+        boolean yawLeft = false, yawRight = false, pitchUp = false, pitchDown = false;
+        for (int i = 0; i < aiming.length; i++) {
+            if (!aiming[i]) continue;
+            var action = TabularAgent.ACTIONS.get(i);
+            yawLeft |= action.yaw() < 0; yawRight |= action.yaw() > 0;
+            pitchUp |= action.pitch() < 0; pitchDown |= action.pitch() > 0;
+        }
+        if (!(yawLeft && yawRight && pitchUp && pitchDown)) throw new AssertionError("Learned aim actions blocked");
+        for (int count : new int[] {-161, -3, 0, 3, 161}) {
+            int total = 0;
+            for (int tick = 0; tick < 4; tick++) total += MouseQuantizer.portion(count, tick, 4);
+            if (total != count) throw new AssertionError("Mouse count distribution");
+        }
+        TabularAgent agent = new TabularAgent(new Random(7));
+        var replayTest = new TabularAgent(new Random(11));
+        for (int i = 0; i < 100; i++) replayTest.learn("DUEL,s", 0, 1, "DUEL,n", true);
+        if (replayTest.updates() != 100 + 68 * 4) throw new AssertionError("Replay update count");
+        replayTest.setReplayUpdates(0);
+        replayTest.setExplorationPercent(35);
+        if (Math.abs(replayTest.epsilon() - 0.35) > 0.00001) throw new AssertionError("Exploration override");
+        long before = replayTest.updates();
+        replayTest.learn("DUEL,s", 0, 1, "DUEL,n", true);
+        if (replayTest.updates() != before + 1) throw new AssertionError("Replay disabled");
+        replayTest.setExplorationPercent(-1);
+        if (replayTest.epsilon() <= 0.35) throw new AssertionError("Automatic exploration");
+        for (int i = 0; i < 1000; i++) {
+            int action = agent.choose("sword-test", true, true);
+            if (TabularAgent.ACTIONS.get(action).use()) throw new AssertionError("Sword mode used an item");
+        }
+        agent = new TabularAgent(new Random(7));
+        int preferred = 3;
+        for (int i = 0; i < 5000; i++) {
+            int action = agent.choose("test", true);
+            agent.learn("test", action, action == preferred ? 2 : -1, "test", true);
+        }
+        for (int i = 0; i < 100; i++) {
+            if (agent.choose("test", false) != preferred) throw new AssertionError("Policy did not learn");
+        }
+        var directory = Files.createTempDirectory("gamebot-agent-test");
+        var file = directory.resolve("model.tsv");
+        try {
+            agent.save(file);
+            TabularAgent restored = new TabularAgent(new Random(8));
+            restored.load(file);
+            if (restored.decisions() != agent.decisions()) throw new AssertionError("Step count was not restored");
+            if (restored.choose("test", false) != preferred) throw new AssertionError("Policy was not restored");
+            if (restored.epsilon() >= 0.9) throw new AssertionError("Exploration did not decay");
+            Files.writeString(file, "gamebot-q-v1\t123\nDUEL,legacy" + "\t0".repeat(37) + "\n");
+            restored.load(file);
+            if (restored.decisions() != 123) throw new AssertionError("Previous action table did not load");
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(directory);
+        }
+        System.out.println("Q-learning and persistence tests passed.");
+    }
+}

@@ -1,0 +1,39 @@
+plugins {
+    id 'fabric-loom' version '1.14.10'
+}
+
+version = '1.11.0'
+group = 'local.gamebot'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft 'com.mojang:minecraft:1.21.11'
+    mappings 'net.fabricmc:yarn:1.21.11+build.6:v2'
+    modImplementation 'net.fabricmc:fabric-loader:0.18.6'
+    modImplementation 'net.fabricmc.fabric-api:fabric-api:0.141.7+1.21.11'
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+}
+
+tasks.register('agentTest', JavaExec) {
+    dependsOn testClasses
+    classpath = files(sourceSets.main.output, sourceSets.test.output)
+    mainClass = 'local.gamebot.TabularAgentTest'
+}
+
+// The dependency-free agent test runs through agentTest.
+tasks.named('test') {
+    enabled = false
+}
+
+check.dependsOn agentTest

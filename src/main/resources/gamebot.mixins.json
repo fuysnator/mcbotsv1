@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "local.gamebot.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["PlayerKnockbackMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

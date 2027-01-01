@@ -1,0 +1,153 @@
+# BotLearn
+
+Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
+
+The included [1.11.0 mod JAR](dist/minecraft-game-bot-1.11.0.jar) can be installed directly.
+
+A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
+
+## Install
+
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.11.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+
+Enable cheats in your world or use an operator account on a dedicated server. NPC mode requires only your own Minecraft account.
+
+## Automatic bot versus bot training
+
+Stand in an open area with PvP enabled and run `/botlearn create 1v1`. This builds a 13 × 13 stone platform with glass walls about seven blocks above you, spawns two diamond-equipped bots, and starts repeating fights. Run the command again for another arena. The mod searches nearby clear space and refuses to build where blocks already occupy the platform volume. Move to a more open area if it cannot find space.
+
+| Command | Behavior |
+| --- | --- |
+| `/botlearn selfplay list` | Show arena IDs, locations, running state and totals. |
+| `/botlearn selfplay stats <id>` | Show wins, draws and accumulated carrots for one arena. |
+| `/botlearn selfplay tp <id>` | Teleport to the top of the arena wall to watch. |
+| `/botlearn selfplay stop <id>` or `stop all` | Stop selected arenas and remove their bots. |
+| `/botlearn selfplay start <id>` or `start all` | Resume stopped arenas. |
+| `/botlearn selfplay remove <id>` | Delete the arena registration and bots. The platform remains in the world. |
+| `/botlearn stop` | Stop the human duel and all self-play arenas. |
+
+Each round broadcasts both bots' net **carrots** in chat and logs the result to the server console. Carrots are the sum of the learning rewards and penalties during that round, including a +5 win or −5 loss bonus. Timeouts give no win bonus. Carrots can be negative and are separate from Q values. Both bots and all arenas update the same saved NPC policy when learning is on.
+
+Press **O** in the world or run `/gamebot stats` to open the statistics screen. It requests the latest server statistics and explains when no self-play arenas are running or the server lacks the matching channel. Scroll to see every arena, including stopped ones. It shows wins, draws, total and last-round carrots, current and best combos, and coordinates. The key can be rebound in Controls. Install the same mod version on the client and server for the screen.
+
+The **Progress** tab graphs combined self-play carrots, choices, or aim accuracy over 1 hour, 8 hours, 24 hours, or 7 days. Carrots and choices are cumulative within the selected range. Aim accuracy is the fraction of visible-target samples with the crosshair on the target. The Aim summary also shows mean angular error. Hover over the chart to inspect a point. The **Arenas** tab shows individual results. History starts when this version runs and is saved in `gamebot-training-history.tsv` in the world folder. Minute buckets are retained for seven days. Existing older results cannot be reconstructed into a time series.
+
+During exploration, 35% of eligible exploratory choices sample legal look actions that turn toward the observed target. The learner still chooses the action, and ordinary exploration remains available. Aim improvement and keeping the crosshair on the target now earn stronger rewards. Existing policy values remain in use.
+
+Self-play bots default to `larrythegreate1`, `larrythegreate2`, and so on. Removing an arena frees its numbers for reuse. Minecraft limits profile names to 16 characters, so the prefix is shortened when the numeric suffix exceeds two digits. New human-duel NPCs default to `larrythegreate0`; existing configured names stay unchanged.
+
+A combo is consecutive confirmed hits on the same opponent without a reply, with no more than 20 ticks between hits. The second hit adds 1 carrot, the third adds 2, and the bonus caps at 4 per hit. Receiving successive hits costs 0.5, 1.5, 2.5 carrots and so on, capped at 5 per hit, in addition to the health-loss penalty. A return hit or a gap longer than 20 ticks breaks the streak. Combo state is included in the NPC learner's observations. The new state keys start fresh while older Q values remain saved.
+
+The existing `/botlearn delay <seconds>`, `timeout <seconds>`, `learn on/off`, `learn replay`, `learn explore` and `learn aimassist` settings also apply to self-play. Self-play repeats independently of the human duel's `auto` setting. Arena definitions and totals are saved in `gamebot-selfplay.properties` in the world folder. Running arenas resume on a normal server restart. The shared policy is saved in `gamebot-npc-q.tsv`.
+
+For overnight training, keep the world/server ticking. Single-player can pause when a menu is open or the window loses focus. On a dedicated server, ensure it remains ticking when empty. Active arenas force-load their chunks and release their own chunk tickets when stopped. Up to 32 arenas can run at once. Start with a few and watch server TPS before adding more. Every fight produces a chat message.
+
+## Control your current player locally
+
+These commands run in your Minecraft client and work without BotLearn on the server. They use your current player's normal movement, look and attack inputs. The client stores its learning in `config/gamebot-q.tsv`. Multiplayer servers still receive normal gameplay traffic and determine the actual game state. Local control sends no BotLearn decision or control messages.
+
+| Command | Behavior |
+| --- | --- |
+| `/gamebot control <player>` or `/gamebot duel <player>` | Train sword duels against a visible player or NPC. |
+| `/gamebot control` | Control the current player against nearby hostile mobs. |
+| `/gamebot follow <player>` | Follow a visible player. |
+| `/gamebot go <x> <z>` | Move toward coordinates. |
+| `/gamebot learn on` / `off` | Enable learning or use the saved policy. Stops the current mode. |
+| `/gamebot learn replay <0-16>` | Set extra replay updates per decision. |
+| `/gamebot learn aimassist <0-100>` | Set the strength of the optional aim correction. |
+| `/gamebot learn explore <0-100>` or `auto` | Set a fixed exploration percentage or restore decay. |
+| `/gamebot hud on` / `off` or `/gamebot decisions` | Set or toggle the local decision HUD. It defaults to on for local control. |
+| `/gamebot status` | Show local learning statistics. |
+| `/gamebot stop` or **F8** | Release the controls. |
+
+Start with smooth camera disabled and whole-degree yaw and pitch. Default mouse sensitivity works with the whole-degree input steps. The server-side `/botlearn start` NPC arena is a separate feature and requires the mod in the world or on the server.
+
+## Set up a duel
+
+For a quick duel, stand in an open area and run `/botlearn start`. The mod uses your current position for your spawn and searches nearby for a safe bot spawn if none are saved. It creates the NPC automatically. Run `/botlearn dissions` to toggle the decision HUD.
+
+To choose the positions yourself, run these commands as the human player.
+
+1. `/botlearn bot name BotLearn`
+2. `/botlearn player name YourName`
+3. Stand at the bot's starting position, facing the desired direction. Run `/botlearn bot botspawnposition`.
+4. Stand at your own starting position, facing the bot. Run `/botlearn player playerspawnposition`.
+5. Run `/botlearn dissions` to toggle the top-right decision HUD.
+6. Run `/botlearn start`.
+
+The start command replaces both participants' inventories with a diamond sword and full diamond armor, heals them, and teleports them to their saved spawns. A lethal hit ends the round without a death screen. After the delay, both participants receive fresh kits and return to their spawns. Learning continues across rounds. `/botlearn spawn` creates the NPC without starting a duel, and `/botlearn despawn` removes it.
+
+NPC movement uses Minecraft's player movement and collision code. A mixin preserves the velocity calculated by vanilla knockback for the server-owned NPC, which has no client to receive the usual velocity packet. Local player control continues to use normal input and vanilla physics.
+
+If an older world has a saved player name, update it with `/botlearn player name YourName`. `/botlearn mode npc` confirms NPC mode. Player control is available through the local `/gamebot` commands.
+
+**Inventory warning**  Starting, resetting, or applying a kit clears both participants' existing inventories. Use dedicated accounts or empty their inventories first.
+
+## Commands
+
+| Command | Behavior |
+| --- | --- |
+| `/botlearn help` | List commands in chat. |
+| `/botlearn status` | Show names, spawn setup, learning, and round settings. |
+| `/botlearn bot name <name>` | Set the bot's name. |
+| `/botlearn mode npc` | Confirm the NPC arena mode. |
+| `/botlearn spawn` / `despawn` | Create or remove the NPC. |
+| `/botlearn player name <name>` | Set the human account. |
+| `/botlearn bot botspawnposition` | Save your current position and facing as the bot spawn. |
+| `/botlearn player playerspawnposition` | Save your current position and facing as the player spawn. |
+| `/botlearn swapspawns` | Swap the two saved spawn points. |
+| `/botlearn start` | Reset both participants and start training. |
+| `/botlearn stop` | Stop the duel and cancel a pending reset. |
+| `/botlearn reset` | Reset both participants and leave the duel stopped. |
+| `/botlearn next` | Reset immediately and continue if the duel was active. |
+| `/botlearn kit apply` | Stop the duel and replace both inventories with diamond kits. |
+| `/botlearn delay <0-30>` | Set the seconds between a round ending and reset. |
+| `/botlearn timeout <0-1800>` | Set the round duration in seconds. Zero disables timeouts. |
+| `/botlearn auto on` / `off` | Continue automatically after each reset, or stop after it. |
+| `/botlearn learn on` / `off` | Enable or freeze Q-learning. |
+| `/botlearn learn replay <0-16>` | Set extra replay updates per decision. |
+| `/botlearn learn aimassist <0-100>` | Set the strength of the optional aim correction. |
+| `/botlearn learn explore <0-100>` or `auto` | Set a fixed exploration percentage or restore decay. |
+| `/botlearn dissions` | Toggle your decision HUD. `decisions` is an alias. |
+| `/botlearn hud on` / `off` | Set your HUD visibility. |
+| `/botlearn rounds` | Show completed rounds and bot wins. |
+
+The HUD shows the selected action, recent action colors, reward history, exploration rate, and the highest-valued actions for the current state. Gold indicates an attack, blue a look or turn, teal other movement, and gray idle. Use `/botlearn stop` to stop the NPC arena.
+
+## Optional terrain reset
+
+For a fixed arena, select two opposite block corners in the same dimension with `/botlearn arena pos1` and `/botlearn arena pos2` while standing at each corner. Run `/botlearn arena save` to capture the region. The maximum size is 32,768 blocks.
+
+The saved region is restored on each reset, including block-entity data. Dropped items and projectiles inside the region are removed. This can overwrite blocks and container contents. Use `/botlearn arena off` to disable terrain restoration and `/botlearn arena on` to re-enable it. Other entities, weather, and world time are not reset.
+
+Arena settings and the optional snapshot are saved in the world folder. NPC learning is saved in `gamebot-npc-q.tsv` in that folder. To start over, stop the world or server and remove that file. Local player learning uses `config/gamebot-q.tsv` in the client profile.
+
+## Learning
+
+For more NPC training time, use `/botlearn learn on`, `/botlearn auto on`, and `/botlearn delay 0`. Keep engaging the bot and vary your movement. `/botlearn timeout 60` resets stalled rounds after 60 seconds. Starting and resetting rounds clears inventories as described above.
+
+The learner makes a decision every four game ticks, about five per second at 20 TPS. After 32 transitions it also samples recent experience for four extra Q updates per decision by default. Try `/botlearn learn replay 8` for more updates, or `4` for the default. Replay uses up to 12,000 recent transitions per mode in memory and starts fresh after restart. Extra updates cost CPU and do not create new game experience.
+
+Exploration defaults to an automatic decay. `/botlearn learn explore 30` keeps exploration at 30%, and `/botlearn learn explore auto` restores decay. Local player controls have matching `/gamebot learn replay` and `/gamebot learn explore` commands. Settings are saved separately for the world and client. High replay or exploration can make a learned policy less stable, so compare results with `/botlearn status` or `/gamebot status`.
+
+In duel mode the bot chooses movement, jump, sprint, look, and attack actions. Bot yaw and pitch stay on whole degrees. The controller finds groups of mouse counts that produce whole-degree turns at the current sensitivity, correcting tiny floating-point errors. Arena resets round the bot's starting rotation. Use the default mouse sensitivity (100%) and disable smooth camera if the bot reports an incompatible setting. Manual modes require a whole-degree starting rotation.
+
+The bot receives rewards for approaching and damaging its target and winning rounds, and penalties for damage and losing. The policy begins with random exploration and saves its progress.
+
+Confirmed sword hits also earn up to 6 extra reward points. A hit from 2.90–3.05 blocks away earns 2, a hit at 99% or higher attack charge earns 2, and satisfying both earns another 2. Distance is measured from the attacker's eyes to the raycast hit point. Misses earn no bonus. Confirmation uses the observed target health change, so network delay or damage from another source can affect attribution.
+
+Critical-hit-like sword attacks earn 4 more points when the bot is falling, airborne, not sprinting, and charged above 90%, with the usual climbing, water, blindness and riding restrictions. This is an estimate of a critical hit.
+
+The spacing reward penalizes distances below 2.5 blocks and time spent in the 2.5–3.05 block band beyond eight ticks. After a confirmed hit, leaving the band earns 0.4. Returning to the band after charging earns 0.75. Returning early during recharge costs 0.4. The learner observes charge, airborne state, spacing and the current phase of this cycle.
+
+Duel pursuit now limits exploration to forward movement when the opponent is far away, turning toward a visible opponent, and stationary turning when the opponent is out of sight. The bot can retreat briefly after a hit or when too close. It receives a penalty for losing sight or staying far away. Duel learning uses new state keys, so previous duel values are retained in the file but are not used for these decisions.
+
+The learner now chooses its own yaw and pitch actions, including small turns without attacking. Reducing angular error earns a reward after subtracting the estimated contribution of assistance. The bot also observes whether its crosshair ray intersects the visible player. Aiming earns 0.08 per decision, and attacks are allowed when the ray is on the target. The HUD shows `Aim: yes/no`.
+
+Optional assistance adds a small correction to the learner's chosen turn. It defaults to 10% of angular error, capped at one whole-degree-compatible mouse step per axis per decision. Use `/botlearn learn aimassist 0` or `/gamebot learn aimassist 0` to disable it completely. The new duel state keys start a fresh set of duel values. Older Q values remain in the saved file.
+
+The learner uses coarse observations of visible targets. Training can take many rounds, and the bot can get stuck. The default round timeout is 120 seconds and the reset delay is 3 seconds.
+
+## Build
+
+Run `./gradlew.bat build` on Windows with Java 21. The installable JAR is in `build/libs/`. The `-sources.jar` is for development. The build runs tests for Q-learning, persistence, and mouse-count quantization.

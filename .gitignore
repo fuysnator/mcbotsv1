@@ -1,0 +1,9 @@
+.gradle/
+.tools/
+build/
+run/
+*.log
+*.iml
+.idea/
+*.tsv
+*.tmp

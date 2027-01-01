@@ -1,0 +1,19 @@
+package local.gamebot;
+
+/** Extra reward for a confirmed sword hit. Distance is eye to the raycast hit point. */
+public final class CombatRewards {
+    private CombatRewards() {}
+    public static boolean atReach(double distance) { return distance >= 2.90 && distance <= 3.05; }
+    public static boolean fullyCharged(float charge) { return charge >= 0.99F; }
+
+    public static double bonus(double distance, float charge) {
+        return bonus(distance, charge, false);
+    }
+
+    public static double bonus(double distance, float charge, boolean critical) {
+        boolean reach = atReach(distance);
+        boolean full = fullyCharged(charge);
+        return (reach ? 2 : 0) + (full ? 2 : 0) + (reach && full ? 2 : 0)
+            + (critical && charge > 0.9F ? 4 : 0);
+    }
+}

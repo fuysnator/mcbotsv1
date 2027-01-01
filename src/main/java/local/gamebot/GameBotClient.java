@@ -1,0 +1,606 @@
+package local.gamebot;
+
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.mob.HostileEntity;
+import net.minecraft.entity.effect.StatusEffects;
+import net.minecraft.registry.tag.ItemTags;
+import net.minecraft.text.Text;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.hit.EntityHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.MathHelper;
+import org.lwjgl.glfw.GLFW;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.nio.file.Files;
+import java.util.HashSet;
+import java.util.ArrayDeque;
+import java.util.Random;
+import java.util.Set;
+import java.util.Properties;
+
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal;
+
+public final class GameBotClient implements ClientModInitializer {
+    private enum Mode { OFF, DUEL, CONTROL, FOLLOW, GO }
+    private record Observation(String state, LivingEntity target, double distance,
+                               float targetHealth, float health, double x, double z,
+                               double combatRange, float charge, int bearing, DuelAim.Sample aim) {}
+    private record HitSample(LivingEntity target, float health, double distance, float charge,
+                             boolean critical, long tick) {}
+
+    private static final int STEP_TICKS = 4;
+    private final TabularAgent agent = new TabularAgent(new Random());
+    private final DecisionHud hud = new DecisionHud();
+    private final Set<Long> visited = new HashSet<>();
+    private final Path model = FabricLoader.getInstance().getConfigDir().resolve("gamebot-q.tsv");
+    private final Path learningConfig = FabricLoader.getInstance().getConfigDir().resolve("gamebot-training.properties");
+    private Mode mode = Mode.OFF;
+    private boolean training = true;
+    private boolean canSave = true;
+    private boolean ownsKeys;
+    private boolean localControl;
+    private boolean localHud = true;
+    private int aimAssist = 10;
+    private boolean arrived;
+    private String playerName = "";
+    private int goalX;
+    private int goalZ;
+    private int stepTicks;
+    private int actionIndex;
+    private int mouseX;
+    private int mouseY;
+    private int mouseInvert;
+    private double mouseScale;
+    private MouseQuantizer.WholeStep mouseStep;
+    private double lastScale = -1;
+    private int ticksSinceAttack = 100;
+    private double lastReward;
+    private double hitBonuses;
+    private long combatTick;
+    private final ArrayDeque<HitSample> pendingHits = new ArrayDeque<>();
+    private final SwordCycle swordCycle = new SwordCycle();
+    private final DuelPolicy duelPolicy = new DuelPolicy();
+    private String previousState;
+    private Observation previous;
+    private KeyBinding stopKey;
+    private KeyBinding statsKey;
+    private SelfPlayStatsPayload selfPlayStats;
+    private SelfPlayHistoryPayload selfPlayHistory;
+    private boolean openStatsRequested;
+
+    @Override
+    public void onInitializeClient() {
+        loadLearningSettings();
+        try {
+            agent.load(model);
+        } catch (IOException e) {
+            canSave = false;
+            System.err.println("[Game Bot] Could not load model; existing file will be preserved: " + e);
+        }
+        var controlsCategory = KeyBinding.Category.create(Identifier.of("gamebot", "controls"));
+        stopKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+            "key.gamebot.stop", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F8,
+            controlsCategory));
+        statsKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+            "key.gamebot.selfplay_stats", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_O,
+            controlsCategory));
+        ClientPlayNetworking.registerGlobalReceiver(SelfPlayStatsPayload.ID, (payload, context) -> {
+            selfPlayStats = payload;
+        });
+        ClientPlayNetworking.registerGlobalReceiver(SelfPlayHistoryPayload.ID, (payload, context) -> selfPlayHistory = payload);
+        ClientPlayNetworking.registerGlobalReceiver(BotCommandPayload.ID, (payload, context) -> {
+            if (localControl) return;
+            MinecraftClient client = context.client();
+            switch (payload.command()) {
+                case "hud_on" -> hud.enable(true);
+                case "hud_off" -> hud.enable(false);
+            }
+        });
+        ClientPlayNetworking.registerGlobalReceiver(DecisionPayload.ID, (payload, context) -> {
+            if (!localControl) hud.accept(payload);
+        });
+        HudElementRegistry.addLast(Identifier.of("gamebot", "decisions"), (draw, tickCounter) -> hud.render(draw));
+        AttackEntityCallback.EVENT.register((player, world, hand, entity, hit) -> {
+            MinecraftClient client = MinecraftClient.getInstance();
+            if (mode == Mode.DUEL && player == client.player && hand == Hand.MAIN_HAND
+                && player.getMainHandStack().isIn(ItemTags.SWORDS)
+                && entity instanceof LivingEntity target && target.getName().getString().equalsIgnoreCase(playerName)) {
+                EntityHitResult ray = hit != null ? hit :
+                    client.crosshairTarget instanceof EntityHitResult crosshair ? crosshair : null;
+                if (ray != null && ray.getEntity() == entity) {
+                    float charge = player.getAttackCooldownProgress(0.5F);
+                    boolean critical = charge > 0.9F && criticalMovement(player);
+                    pendingHits.addLast(new HitSample(target, target.getHealth(),
+                        player.getEyePos().distanceTo(ray.getPos()), charge, critical, combatTick));
+                    while (pendingHits.size() > 8) pendingHits.removeFirst();
+                }
+            }
+            return ActionResult.PASS;
+        });
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+            dispatcher.register(literal("gamebot")
+                .then(literal("stats").executes(context -> {
+                    openStatsRequested = true;
+                    return 1;
+                }))
+                .then(literal("stop").executes(context -> {
+                    userStop(MinecraftClient.getInstance());
+                    return 1;
+                }))
+                .then(literal("status").executes(context -> {
+                    MinecraftClient client = MinecraftClient.getInstance();
+                    say(client, String.format(java.util.Locale.ROOT,
+                        "Mode %s | learning %s | steps %d | states %d | epsilon %.2f | replay %d | aim assist %d%% | updates %d | last reward %.2f",
+                        mode, training ? "on" : "off", agent.decisions(), agent.states(), agent.epsilon(), agent.replayUpdates(), aimAssist, agent.updates(), lastReward));
+                    return 1;
+                }))
+                .then(literal("learn").then(literal("on").executes(context -> {
+                    stop(MinecraftClient.getInstance(), false);
+                    training = true;
+                    say(MinecraftClient.getInstance(), "Learning on.");
+                    return 1;
+                })).then(literal("off").executes(context -> {
+                    stop(MinecraftClient.getInstance(), false);
+                    training = false;
+                    say(MinecraftClient.getInstance(), "Learning off. Start a mode to use the saved policy.");
+                    return 1;
+                })).then(literal("aimassist").then(argument("percent", IntegerArgumentType.integer(0, 100)).executes(context ->
+                    setAimAssist(IntegerArgumentType.getInteger(context, "percent")))))
+                  .then(literal("replay").then(argument("updates", IntegerArgumentType.integer(0, 16)).executes(context ->
+                    learningSettings(IntegerArgumentType.getInteger(context, "updates"), agent.explorationPercent()))))
+                  .then(literal("explore")
+                    .then(literal("auto").executes(context -> learningSettings(agent.replayUpdates(), -1)))
+                    .then(argument("percent", IntegerArgumentType.integer(0, 100)).executes(context ->
+                        learningSettings(agent.replayUpdates(), IntegerArgumentType.getInteger(context, "percent"))))))
+                .then(literal("control").executes(context -> {
+                    startLocal(MinecraftClient.getInstance(), Mode.CONTROL, "");
+                    return 1;
+                }).then(argument("player", StringArgumentType.word()).executes(context -> {
+                    startLocal(MinecraftClient.getInstance(), Mode.DUEL, StringArgumentType.getString(context, "player"));
+                    return 1;
+                })))
+                .then(literal("duel").then(argument("player", StringArgumentType.word()).executes(context -> {
+                    startLocal(MinecraftClient.getInstance(), Mode.DUEL, StringArgumentType.getString(context, "player"));
+                    return 1;
+                })))
+                .then(literal("follow").then(argument("player", StringArgumentType.word()).executes(context -> {
+                    startLocal(MinecraftClient.getInstance(), Mode.FOLLOW, StringArgumentType.getString(context, "player"));
+                    return 1;
+                })))
+                .then(literal("hud")
+                    .then(literal("on").executes(context -> localHud(MinecraftClient.getInstance(), true)))
+                    .then(literal("off").executes(context -> localHud(MinecraftClient.getInstance(), false))))
+                .then(literal("decisions").executes(context -> localHud(MinecraftClient.getInstance(), !localHud)))
+                .then(literal("go").then(argument("x", IntegerArgumentType.integer())
+                    .then(argument("z", IntegerArgumentType.integer()).executes(context -> {
+                        MinecraftClient client = MinecraftClient.getInstance();
+                        startLocal(client, Mode.GO, "");
+                        goalX = IntegerArgumentType.getInteger(context, "x");
+                        goalZ = IntegerArgumentType.getInteger(context, "z");
+                        return 1;
+                    }))))));
+        ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            stop(client, false);
+            hud.enable(false);
+            selfPlayStats = null;
+            selfPlayHistory = null;
+            openStatsRequested = false;
+        });
+    }
+
+    private void startLocal(MinecraftClient client, Mode next, String name) {
+        if (start(client, next, name)) {
+            localControl = true;
+            hud.clear();
+            hud.enable(localHud);
+        }
+    }
+
+    private void loadLearningSettings() {
+        if (!Files.exists(learningConfig)) return;
+        try (var in = Files.newInputStream(learningConfig)) {
+            Properties p = new Properties();
+            p.load(in);
+            int replay = Integer.parseInt(p.getProperty("replay", "4"));
+            int explore = Integer.parseInt(p.getProperty("explore", "-1"));
+            agent.setReplayUpdates(Math.max(0, Math.min(16, replay)));
+            agent.setExplorationPercent(Math.max(-1, Math.min(100, explore)));
+            aimAssist = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("aimassist", "10"))));
+        } catch (IOException | NumberFormatException e) {
+            System.err.println("[Game Bot] Could not load training settings: " + e);
+        }
+    }
+
+    private int learningSettings(int replay, int explore) {
+        agent.setReplayUpdates(replay);
+        agent.setExplorationPercent(explore);
+        Properties p = new Properties();
+        p.setProperty("replay", "" + replay);
+        p.setProperty("explore", "" + explore);
+        p.setProperty("aimassist", "" + aimAssist);
+        try {
+            Files.createDirectories(learningConfig.getParent());
+            try (var out = Files.newOutputStream(learningConfig)) { p.store(out, "Game Bot training"); }
+        } catch (IOException e) { System.err.println("[Game Bot] Could not save training settings: " + e); }
+        say(MinecraftClient.getInstance(), "Replay " + replay + " | exploration " + (explore < 0 ? "auto" : explore + "%")
+            + " | aim assist " + aimAssist + "%");
+        return 1;
+    }
+
+    private int setAimAssist(int percent) {
+        if (aimAssist != percent) {
+            aimAssist = percent;
+            agent.clearReplay();
+            previous = null;
+            stepTicks = 0;
+        }
+        return learningSettings(agent.replayUpdates(), agent.explorationPercent());
+    }
+
+    private int localHud(MinecraftClient client, boolean value) {
+        localHud = value;
+        hud.clear();
+        hud.enable(value);
+        say(client, "Local decision HUD " + (value ? "on" : "off") + ".");
+        return 1;
+    }
+
+    private boolean start(MinecraftClient client, Mode next, String name) {
+        if (client.player == null || client.world == null) return false;
+        if ((next == Mode.DUEL || next == Mode.FOLLOW) &&
+            client.player.getName().getString().equalsIgnoreCase(name)) {
+            say(client, "Choose another player.");
+            return false;
+        }
+        stop(client, false);
+        String problem = aimProblem(client);
+        if (problem != null) {
+            say(client, problem);
+            return false;
+        }
+        mode = next;
+        playerName = name;
+        previous = null;
+        visited.clear();
+        arrived = false;
+        stepTicks = 0;
+        ticksSinceAttack = 100;
+        lastReward = 0;
+        hitBonuses = 0;
+        pendingHits.clear();
+        swordCycle.reset();
+        duelPolicy.reset();
+        say(client, "Mode: " + mode + ". F8 stops.");
+        return true;
+    }
+
+    private String aimProblem(MinecraftClient client) {
+        if (client.options.smoothCameraEnabled) return "Disable smooth camera for whole-degree aim.";
+        if (!MouseQuantizer.nearWhole(client.player.getYaw()) || !MouseQuantizer.nearWhole(client.player.getPitch()))
+            return "Start with whole-degree yaw and pitch. Arena spawns are rounded automatically.";
+        boolean spyglass = client.options.getPerspective().isFirstPerson() && client.player.isUsingSpyglass();
+        double scale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
+        if (scale != lastScale) {
+            mouseStep = MouseQuantizer.wholeStep(scale);
+            lastScale = scale;
+        }
+        return mouseStep == null ? "This sensitivity has no small whole-degree mouse step. Try default (100%) sensitivity." : null;
+    }
+
+    private void stop(MinecraftClient client, boolean announce) {
+        if (previous != null && client.player != null && client.world != null) {
+            Observation current = observe(client);
+            settle(current, true, 0);
+        }
+        previous = null;
+        mode = Mode.OFF;
+        if (localControl) hud.enable(false);
+        localControl = false;
+        pendingHits.clear();
+        hitBonuses = 0;
+        swordCycle.reset();
+        release(client);
+        save();
+        if (announce) say(client, "Stopped.");
+    }
+
+    private void userStop(MinecraftClient client) {
+        stop(client, true);
+    }
+
+    private void say(MinecraftClient client, String message) {
+        if (client.player != null) client.player.sendMessage(Text.literal("[Game Bot] " + message), false);
+    }
+
+    private void save() {
+        if (!canSave || !training || agent.decisions() == 0) return;
+        try {
+            agent.save(model);
+        } catch (IOException e) {
+            System.err.println("[Game Bot] Could not save model: " + e);
+        }
+    }
+
+    private void release(MinecraftClient client) {
+        if (!ownsKeys || client.options == null) return;
+        var options = client.options;
+        options.forwardKey.setPressed(false);
+        options.backKey.setPressed(false);
+        options.leftKey.setPressed(false);
+        options.rightKey.setPressed(false);
+        options.jumpKey.setPressed(false);
+        options.sprintKey.setPressed(false);
+        options.useKey.setPressed(false);
+        ownsKeys = false;
+        KeyBinding.updatePressedStates();
+    }
+
+    private void tick(MinecraftClient client) {
+        while (stopKey.wasPressed()) userStop(client);
+        while (statsKey.wasPressed()) {
+            if (client.world != null && client.currentScreen == null) openStatsRequested = true;
+        }
+        if (openStatsRequested && client.world != null && client.currentScreen == null) {
+            openStatsRequested = false;
+            requestHistory(8);
+            client.setScreen(new SelfPlayScreen(() -> selfPlayStats, statsKey, () -> selfPlayHistory, this::requestHistory));
+        }
+        if (mode == Mode.OFF) return;
+        combatTick++;
+        collectHitBonuses();
+        if (client.player == null || client.world == null) {
+            stop(client, false);
+            return;
+        }
+        if (!client.player.isAlive()) {
+            if (previous != null) settle(observe(client), true, -8);
+            stop(client, false);
+            return;
+        }
+        if (client.currentScreen != null || client.isPaused()) {
+            release(client);
+            // Discard the partial step while a menu is open.
+            previous = null;
+            pendingHits.clear();
+            hitBonuses = 0;
+            stepTicks = 0;
+            return;
+        }
+        String aimProblem = aimProblem(client);
+        if (aimProblem != null) {
+            userStop(client);
+            say(client, aimProblem);
+            return;
+        }
+        // Remove floating-point noise after a legal whole-degree mouse movement.
+        client.player.setYaw(Math.round(client.player.getYaw()));
+        client.player.setPitch(Math.round(client.player.getPitch()));
+        if (stepTicks != 0 && mouseScale != lastScale) stepTicks = 0;
+        if (stepTicks == 0) {
+            Observation current = observe(client);
+            boolean reached = mode == Mode.GO && current.distance < 1.2;
+            if (previous != null) settle(current, reached, reached ? 5 : 0);
+            if (reached) {
+                stop(client, false);
+                say(client, "Destination reached.");
+                return;
+            }
+            boolean[] allowed = mode == Mode.DUEL ? duelPolicy.options(current.bearing, current.combatRange, swordCycle.phase(), current.aim != null && current.aim.aimed()) : null;
+            previousState = stateKey(current);
+            actionIndex = agent.choose(previousState, training, mode == Mode.DUEL, allowed,
+                mode == Mode.DUEL ? DuelAim.explorationActions(allowed, current.aim) : null);
+            previous = current;
+            var action = TabularAgent.ACTIONS.get(actionIndex);
+            DecisionPayload decision = agent.describe(previousState, actionIndex, (float) lastReward, mode == Mode.DUEL, allowed);
+            if (hud.enabled()) hud.accept(decision);
+            boolean spyglass = client.options.getPerspective().isFirstPerson()
+                && client.player.isUsingSpyglass();
+            mouseScale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
+            mouseInvert = client.options.getInvertMouseY().getValue() ? -1 : 1;
+            mouseX = MouseQuantizer.wholeUnits(action.yaw(), mouseStep)
+                + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.yawError(), mouseStep, aimAssist));
+            mouseY = (MouseQuantizer.wholeUnits(action.pitch(), mouseStep)
+                + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouseStep, aimAssist))) * mouseInvert;
+            if (action.attack() && !client.options.attackKey.isUnbound()) {
+                KeyBinding.onKeyPressed(InputUtil.fromTranslationKey(client.options.attackKey.getBoundKeyTranslationKey()));
+                ticksSinceAttack = 0;
+            }
+            if (action.use() && !client.options.useKey.isUnbound()) {
+                KeyBinding.onKeyPressed(InputUtil.fromTranslationKey(client.options.useKey.getBoundKeyTranslationKey()));
+            }
+        }
+        var action = TabularAgent.ACTIONS.get(actionIndex);
+        apply(client, action);
+        ticksSinceAttack++;
+        stepTicks = (stepTicks + 1) % STEP_TICKS;
+    }
+
+    private void requestHistory(int hours) {
+        if (hours != 0) selfPlayHistory = null;
+        if (ClientPlayNetworking.canSend(SelfPlayRequestPayload.ID))
+            ClientPlayNetworking.send(new SelfPlayRequestPayload(hours));
+    }
+
+    private void apply(MinecraftClient client, TabularAgent.Action action) {
+        var options = client.options;
+        options.forwardKey.setPressed(action.forward() > 0);
+        options.backKey.setPressed(action.forward() < 0);
+        options.leftKey.setPressed(action.strafe() < 0);
+        options.rightKey.setPressed(action.strafe() > 0);
+        options.jumpKey.setPressed(action.jump());
+        options.sprintKey.setPressed(action.sprint());
+        options.useKey.setPressed(action.use());
+        ownsKeys = true;
+        // Each tick uses a whole-degree-compatible group of mouse counts.
+        double dx = MouseQuantizer.portion(mouseX, stepTicks, STEP_TICKS) * mouseStep.counts() * mouseScale;
+        double dy = MouseQuantizer.portion(mouseY, stepTicks, STEP_TICKS) * mouseStep.counts() * mouseScale;
+        client.player.changeLookDirection(dx, dy * mouseInvert);
+        if (MouseQuantizer.nearWhole(client.player.getYaw()) && MouseQuantizer.nearWhole(client.player.getPitch())) {
+            client.player.setYaw(Math.round(client.player.getYaw()));
+            client.player.setPitch(Math.round(client.player.getPitch()));
+        }
+    }
+
+    private Observation observe(MinecraftClient client) {
+        var player = client.player;
+        LivingEntity target = null;
+        double distance = Double.POSITIVE_INFINITY;
+        if (mode == Mode.DUEL || mode == Mode.FOLLOW || mode == Mode.CONTROL) {
+            for (Entity entity : client.world.getEntities()) {
+                if (!(entity instanceof LivingEntity living) || entity == player || !living.isAlive()) continue;
+                boolean matches = mode == Mode.CONTROL ? entity instanceof HostileEntity
+                    : entity instanceof net.minecraft.entity.player.PlayerEntity
+                        && entity.getName().getString().equalsIgnoreCase(playerName);
+                if (!matches || !player.canSee(entity)) continue;
+                double candidate = player.distanceTo(entity);
+                if (candidate > (mode == Mode.DUEL ? 24 : 12) || candidate >= distance) continue;
+                double bearing = Math.toDegrees(Math.atan2(entity.getZ() - player.getZ(), entity.getX() - player.getX())) - 90;
+                if (Math.abs(MathHelper.wrapDegrees((float) bearing - player.getYaw())) > 90) continue;
+                target = living;
+                distance = candidate;
+            }
+        }
+        DuelAim.Sample aim = mode == Mode.DUEL && target != null ? DuelSight.sample(player, target) : null;
+        double dx = 0, dz = 0, dy = 0;
+        if (target != null) {
+            dx = target.getX() - player.getX();
+            dz = target.getZ() - player.getZ();
+            dy = target.getEyeY() - player.getEyeY();
+        } else if (mode == Mode.GO) {
+            dx = goalX + 0.5 - player.getX();
+            dz = goalZ + 0.5 - player.getZ();
+            distance = Math.hypot(dx, dz);
+        }
+        boolean hasGoal = target != null || mode == Mode.GO;
+        int bearing = 9;
+        int vertical = 1;
+        int range = 4;
+        if (hasGoal) {
+            float desiredYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90);
+            float relative = MathHelper.wrapDegrees(desiredYaw - player.getYaw());
+            if (mode == Mode.DUEL) {
+                bearing = relative < -60 ? 0 : relative < -30 ? 1 : relative < -8 ? 2 :
+                    relative <= 8 ? 3 : relative <= 30 ? 4 : relative <= 60 ? 5 : 6;
+            } else bearing = Math.floorMod(Math.round(relative / 45f), 8);
+            float desiredPitch = (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
+            float pitchError = aim != null ? aim.pitchError() : desiredPitch - player.getPitch();
+            vertical = pitchError < -15 ? 0 : pitchError > 15 ? 2 : 1;
+            range = distance < 2.5 ? 0 : distance < 5 ? 1 : distance < 9 ? 2 : 3;
+        }
+        boolean block = client.crosshairTarget != null && client.crosshairTarget.getType() == HitResult.Type.BLOCK
+            && client.crosshairTarget.getPos().squaredDistanceTo(player.getEyePos()) < 4;
+        int healthBand = player.getHealth() > 14 ? 2 : player.getHealth() > 7 ? 1 : 0;
+        double combatRange = Double.POSITIVE_INFINITY;
+        float charge = player.getAttackCooldownProgress(0.5F);
+        if (mode == Mode.DUEL && target != null) {
+            var box = target.getBoundingBox().expand(target.getTargetingMargin());
+            var eye = player.getEyePos();
+            double bx = MathHelper.clamp(eye.x, box.minX, box.maxX);
+            double by = MathHelper.clamp(eye.y, box.minY, box.maxY);
+            double bz = MathHelper.clamp(eye.z, box.minZ, box.maxZ);
+            combatRange = eye.distanceTo(new net.minecraft.util.math.Vec3d(bx, by, bz));
+        }
+        if (mode == Mode.DUEL) range = combatRange < 2.5 ? 0 : combatRange < 2.9 ? 1 :
+            combatRange <= 3.05 ? 2 : combatRange <= 4.5 ? 3 : Double.isFinite(combatRange) ? 4 : 5;
+        String state = mode + "," + bearing + "," + vertical + "," + range + ","
+            + (block ? 1 : 0) + "," + (player.isOnGround() ? 1 : 0) + "," + healthBand;
+        if (mode == Mode.DUEL) {
+            int chargeBand = charge < 0.5F ? 0 : charge <= 0.9F ? 1 : charge < 0.99F ? 2 : 3;
+            int air = player.isOnGround() ? 0 : criticalMovement(player) ? 3 : player.getVelocity().y > 0 ? 1 : 2;
+            state += "," + chargeBand + "," + air + ",AIM," + (aim != null && aim.aimed() ? 1 : 0)
+                + ",Y," + (aim == null ? 0 : DuelAim.errorBand(aim.yawError()))
+                + ",V," + (aim == null ? 0 : DuelAim.errorBand(aim.pitchError()));
+        }
+        return new Observation(state, target, distance, target == null ? 0 : target.getHealth(),
+            player.getHealth() + player.getAbsorptionAmount(), player.getX(), player.getZ(), combatRange, charge, bearing, aim);
+    }
+
+    private String stateKey(Observation observation) {
+        return mode == Mode.DUEL ? observation.state + "," + swordCycle.phase().ordinal() + "," + swordCycle.lingerBand()
+            + ",P4," + duelPolicy.searchDirection() + "," + DuelPolicy.rangeBand(observation.combatRange)
+            : observation.state;
+    }
+
+    private static boolean criticalMovement(net.minecraft.entity.player.PlayerEntity player) {
+        return player.fallDistance > 0 && !player.isOnGround() && !player.isClimbing()
+            && !player.isTouchingWater() && !player.hasStatusEffect(StatusEffects.BLINDNESS)
+            && !player.hasVehicle() && !player.isSprinting();
+    }
+
+    private void settle(Observation current, boolean terminal, double bonus) {
+        if (previous == null) return;
+        collectHitBonuses();
+        double reward = -0.01 + bonus + hitBonuses;
+        hitBonuses = 0;
+        reward -= Math.max(0, previous.health - current.health) * 1.2;
+        if (mode != Mode.DUEL) {
+            double travel = Math.hypot(current.x - previous.x, current.z - previous.z);
+            reward += Math.min(travel, 0.5) * 0.03;
+            int cellX = (int) Math.floor(current.x / 2);
+            int cellZ = (int) Math.floor(current.z / 2);
+            long cell = ((long) cellX << 32) ^ (cellZ & 0xffffffffL);
+            if (visited.add(cell)) reward += 0.12;
+        }
+        boolean sameTarget = previous.target != null && previous.target == current.target;
+        if (mode != Mode.DUEL && (sameTarget || mode == Mode.GO) && Double.isFinite(previous.distance) && Double.isFinite(current.distance)) {
+            double progress = MathHelper.clamp(previous.distance - current.distance, -0.5, 0.5);
+            reward += progress * 0.5;
+        }
+        if (previous.target != null && ticksSinceAttack <= 16) {
+            float remaining = previous.target.getHealth();
+            reward += Math.max(0, previous.targetHealth - remaining);
+            if (previous.targetHealth > 0 && remaining <= 0) reward += 3;
+        }
+        if (mode == Mode.FOLLOW) {
+            boolean close = current.distance < 2.5;
+            if (close && !arrived) reward += 1;
+            arrived = close;
+        }
+        if (mode == Mode.DUEL) {
+            reward += DuelPolicy.pursuitReward(previous.combatRange, current.combatRange, swordCycle.phase());
+            reward += DuelAim.improvement(previous.aim, current.aim, mouseStep, aimAssist);
+            if (current.aim != null && current.aim.aimed()) reward += 0.15;
+            reward += swordCycle.step(current.combatRange, current.charge, STEP_TICKS);
+        }
+        lastReward = reward;
+        if (training) {
+            boolean[] allowed = mode == Mode.DUEL ? duelPolicy.options(current.bearing, current.combatRange, swordCycle.phase(), current.aim != null && current.aim.aimed()) : null;
+            agent.learn(previousState, actionIndex, reward, stateKey(current), terminal, allowed);
+            if (agent.decisions() % 200 == 0) save();
+        }
+        previous = null;
+    }
+
+    private void collectHitBonuses() {
+        pendingHits.removeIf(hit -> combatTick - hit.tick() > 20);
+        for (HitSample hit : pendingHits) {
+            if (hit.target().getHealth() < hit.health()) {
+                hitBonuses += CombatRewards.bonus(hit.distance(), hit.charge(), hit.critical());
+                swordCycle.hit();
+                pendingHits.clear();
+                return;
+            }
+        }
+    }
+}
