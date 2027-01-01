@@ -142,6 +142,20 @@ public final class TabularAgentTest {
         if (CombatRewards.precisionBonus(0) != 1 || CombatRewards.precisionBonus(8) != 0
             || CombatRewards.precisionBonus(4) <= 0 || CombatRewards.precisionBonus(Double.NaN) != 0)
             throw new AssertionError("Optimal aim precision bonus");
+        var correction = new DuelAim.Assist();
+        var small = new DuelAim.Sample(20, 20, true, 4, 2, 0);
+        int turns = 0;
+        for (int i = 0; i < 10; i++) {
+            var turn = correction.apply(small, new MouseQuantizer.WholeStep(1, 1), 10);
+            turns += turn.yaw();
+            if (turn.pitch() != 0) throw new AssertionError("Unexpected pitch correction");
+        }
+        if (turns != 2) throw new AssertionError("Fractional assist correction");
+        correction.reset();
+        correction.apply(small, new MouseQuantizer.WholeStep(1, 1), 10);
+        var reverseAssist = correction.apply(new DuelAim.Sample(0, 0, true, 4, -2, 0),
+            new MouseQuantizer.WholeStep(1, 1), 10);
+        if (reverseAssist.yaw() != 0) throw new AssertionError("Assist reversal");
         var offPoint = new DuelAim.Sample(2, 0, true, 6);
         var onPoint = new DuelAim.Sample(2, 0, true, 1);
         if (DuelAim.improvement(offPoint, onPoint) <= 0 || DuelAim.improvement(onPoint, onPoint) != 0)

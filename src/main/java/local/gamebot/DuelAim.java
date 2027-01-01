@@ -2,9 +2,35 @@ package local.gamebot;
 
 /** Small optional corrections alongside the learner's own look actions. */
 public final class DuelAim {
-    public record Sample(float yawError, float pitchError, boolean aimed, double optimalError) {
+    public record Sample(float yawError, float pitchError, boolean aimed, double optimalError,
+                         float assistYawError, float assistPitchError) {
         public Sample(float yawError, float pitchError, boolean aimed) {
-            this(yawError, pitchError, aimed, Math.hypot(yawError, pitchError));
+            this(yawError, pitchError, aimed, Math.hypot(yawError, pitchError), yawError, pitchError);
+        }
+        public Sample(float yawError, float pitchError, boolean aimed, double optimalError) {
+            this(yawError, pitchError, aimed, optimalError, yawError, pitchError);
+        }
+    }
+
+    /** Accumulates sub-step corrections while keeping every applied turn on the mouse grid. */
+    public static final class Assist {
+        public record Turn(int yaw, int pitch) {}
+        private double yawRemainder, pitchRemainder;
+        public void reset() { yawRemainder = pitchRemainder = 0; }
+        public Turn apply(Sample aim, MouseQuantizer.WholeStep step, int percent) {
+            if (aim == null || step == null || percent <= 0) { reset(); return new Turn(0, 0); }
+            double y = accumulate(aim.assistYawError(), step, percent, yawRemainder);
+            double p = accumulate(aim.assistPitchError(), step, percent, pitchRemainder);
+            int yaw = (int) y, pitch = (int) p;
+            yawRemainder = y - yaw; pitchRemainder = p - pitch;
+            return new Turn(yaw, pitch);
+        }
+        private static double accumulate(float error, MouseQuantizer.WholeStep step, int percent, double remainder) {
+            if (Math.abs(error) < step.degrees() * .5) return 0;
+            if (Math.signum(remainder) != Math.signum(error)) remainder = 0;
+            double max = Math.max(1, (percent + 24) / 25);
+            double requested = Math.min(max, Math.abs(error) * percent / (100.0 * step.degrees()));
+            return remainder + Math.copySign(requested, error);
         }
     }
 
@@ -52,10 +78,11 @@ public final class DuelAim {
         double after = current.optimalError();
         double assistGain = 0;
         if (step != null && assistPercent > 0) {
-            double yaw = assistUnits(previous.yawError(), step, assistPercent) * step.degrees();
-            double pitch = assistUnits(previous.pitchError(), step, assistPercent) * step.degrees();
-            double angularBefore = Math.hypot(previous.yawError(), previous.pitchError());
-            double angularAfter = Math.hypot(previous.yawError() - yaw, previous.pitchError() - pitch);
+            double max = Math.max(1, (assistPercent + 24) / 25) * step.degrees();
+            double yaw = Math.copySign(Math.min(max, Math.abs(previous.assistYawError()) * assistPercent / 100), previous.assistYawError());
+            double pitch = Math.copySign(Math.min(max, Math.abs(previous.assistPitchError()) * assistPercent / 100), previous.assistPitchError());
+            double angularBefore = Math.hypot(previous.assistYawError(), previous.assistPitchError());
+            double angularAfter = Math.hypot(previous.assistYawError() - yaw, previous.assistPitchError() - pitch);
             assistGain = Math.max(0, angularBefore - angularAfter);
         }
         return Math.max(-12, Math.min(12, before - after - assistGain)) * 0.05;

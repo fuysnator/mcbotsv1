@@ -28,6 +28,7 @@ public final class NpcBrain {
     private final ComboMeter combo = new ComboMeter();
     private final DuelPolicy policy = new DuelPolicy();
     private final ControlSmoother smoother = new ControlSmoother();
+    private final DuelAim.Assist aimCorrection = new DuelAim.Assist();
     private final OpponentMemory memory = new OpponentMemory();
     private final SkillScores skills = new SkillScores();
     private final DuelReturns returns = new DuelReturns();
@@ -107,7 +108,7 @@ public final class NpcBrain {
     public void resetLearningState() {
         previous = null;
         hitReward = lastReward = roundCarrots = 0;
-        cycle.reset(); combo.reset(); policy.reset(); smoother.reset(); memory.clear(); returns.clear();
+        cycle.reset(); combo.reset(); policy.reset(); smoother.reset(); aimCorrection.reset(); memory.clear(); returns.clear();
     }
 
     public void configureLearning(int replay, int exploration) {
@@ -127,6 +128,7 @@ public final class NpcBrain {
         if (percent < 0 || percent > 100) throw new IllegalArgumentException("Aim assist must be 0–100");
         if (aimAssist != percent) {
             aimAssist = percent;
+            aimCorrection.reset();
             modelOwner.agent.clearReplay();
             previous = null;
             returns.clear();
@@ -152,6 +154,7 @@ public final class NpcBrain {
         roundCarrots = 0;
         cycle.reset();
         smoother.reset();
+        aimCorrection.reset();
         memory.clear();
         skills.reset(); drillTick = 0;
         combo.reset();
@@ -176,6 +179,7 @@ public final class NpcBrain {
         else if (running) { roundCarrots += bonus; carrotsTotal += bonus; }
         running = false;
         smoother.reset();
+        aimCorrection.reset();
         previous = null;
         returns.clear();
         bot.releaseInput();
@@ -226,10 +230,9 @@ public final class NpcBrain {
         previous = current;
         var action = TabularAgent.ACTIONS.get(actionIndex);
         var look = TabularAgent.ACTIONS.get(headIndex);
-        int yawUnits = MouseQuantizer.wholeUnits(look.yaw(), mouse)
-            + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.yawError(), mouse, aimAssist));
-        int pitchUnits = MouseQuantizer.wholeUnits(look.pitch(), mouse)
-            + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouse, aimAssist));
+        var correction = aimCorrection.apply(current.aim, mouse, aimAssist);
+        int yawUnits = MouseQuantizer.wholeUnits(look.yaw(), mouse) + correction.yaw();
+        int pitchUnits = MouseQuantizer.wholeUnits(look.pitch(), mouse) + correction.pitch();
         var controls = smoother.apply(action, yawUnits, pitchUnits);
         apply(bot, controls.action(), controls.yaw(), controls.pitch());
         if (controls.action().attack()) {

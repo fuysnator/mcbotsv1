@@ -21,9 +21,8 @@ public final class DuelSight {
         // Use the physical box for scoring, and a projected box for look guidance.
         var physical = target.getBoundingBox();
         var projected = closest(eye, physical.offset(leadX, 0, leadZ)).subtract(eye);
-        float yaw = MathHelper.wrapDegrees((float) Math.toDegrees(Math.atan2(projected.z, projected.x)) - 90 - player.getYaw());
-        float pitch = (float) -Math.toDegrees(Math.atan2(projected.y, Math.hypot(projected.x, projected.z))) - player.getPitch();
-        if (projected.lengthSquared() < 1e-12) { yaw = 0; pitch = 0; }
+        float[] guidance = angles(player, projected);
+        float[] assist = angles(player, closest(eye, physical).subtract(eye));
         double error = optimalError(player, target);
         var end = eye.add(player.getRotationVec(1).multiply(24));
         var hit = box.raycast(eye, end);
@@ -33,7 +32,16 @@ public final class DuelSight {
                 RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.NONE, player));
             aimed = block.getType() == HitResult.Type.MISS || eye.distanceTo(block.getPos()) >= eye.distanceTo(hit.get());
         }
-        return new DuelAim.Sample(yaw, pitch, aimed, error);
+        return new DuelAim.Sample(guidance[0], guidance[1], aimed, error, assist[0], assist[1]);
+    }
+
+    private static float[] angles(PlayerEntity player, net.minecraft.util.math.Vec3d toward) {
+        if (toward.lengthSquared() < 1e-12) return new float[] {0, 0};
+        double horizontal = Math.hypot(toward.x, toward.z);
+        float yaw = horizontal < 1e-6 ? 0 : MathHelper.wrapDegrees(
+            (float) Math.toDegrees(Math.atan2(toward.z, toward.x)) - 90 - player.getYaw());
+        float pitch = (float) -Math.toDegrees(Math.atan2(toward.y, horizontal)) - player.getPitch();
+        return new float[] {yaw, pitch};
     }
 
     public static double optimalError(PlayerEntity player, LivingEntity target) {

@@ -52,6 +52,7 @@ public final class GameBotClient implements ClientModInitializer {
     private TabularAgent agent = new TabularAgent(new Random());
     private final DecisionHud hud = new DecisionHud();
     private final ControlSmoother smoother = new ControlSmoother();
+    private final DuelAim.Assist aimCorrection = new DuelAim.Assist();
     private final OpponentMemory memory = new OpponentMemory();
     private final DuelReturns returns = new DuelReturns();
     private TabularAgent.Action appliedAction;
@@ -341,7 +342,7 @@ public final class GameBotClient implements ClientModInitializer {
                     model = profiles.model(id); agent = replacement; canSave = true;
                     applyLocalProfileSettings(settings);
                     previous = null; returns.clear(); pendingHits.clear(); hitBonuses = 0;
-                    smoother.reset(); swordCycle.reset(); duelPolicy.reset(); stepTicks = 0;
+                    smoother.reset(); aimCorrection.reset(); swordCycle.reset(); duelPolicy.reset(); stepTicks = 0;
                 }
                 message = "Active profile: " + id;
             } else if (request.action().equals("apply")) {
@@ -351,7 +352,7 @@ public final class GameBotClient implements ClientModInitializer {
                     throw new IllegalArgumentException("Settings are outside their allowed ranges.");
                 training = request.training(); agent.setReplayUpdates(request.replay()); agent.setExplorationPercent(request.explore());
                 agent.setNeuralEnabled(request.neural());
-                aimAssist = request.aim(); smoother.setPercent(request.smooth()); agent.clearReplay(); previous = null; returns.clear();
+                aimAssist = request.aim(); aimCorrection.reset(); smoother.setPercent(request.smooth()); agent.clearReplay(); previous = null; returns.clear();
                 profiles.saveSettings(profiles.active(), localProfileSettings()); message = "Settings saved.";
             } else message = "Settings refreshed.";
         } catch (IOException | IllegalArgumentException e) {
@@ -366,6 +367,7 @@ public final class GameBotClient implements ClientModInitializer {
     private int setAimAssist(int percent) {
         if (aimAssist != percent) {
             aimAssist = percent;
+            aimCorrection.reset();
             agent.clearReplay();
             previous = null;
             returns.clear();
@@ -442,6 +444,7 @@ public final class GameBotClient implements ClientModInitializer {
 
     private void stop(MinecraftClient client, boolean announce) {
         smoother.reset();
+        aimCorrection.reset();
         memory.reset();
         if (previous != null && client.player != null && client.world != null) {
             Observation current = observe(client);
@@ -479,6 +482,7 @@ public final class GameBotClient implements ClientModInitializer {
 
     private void release(MinecraftClient client) {
         smoother.reset();
+        aimCorrection.reset();
         if (!ownsKeys || client.options == null) return;
         var options = client.options;
         options.forwardKey.setPressed(false);
@@ -578,10 +582,9 @@ public final class GameBotClient implements ClientModInitializer {
                 && client.player.isUsingSpyglass();
             mouseScale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
             mouseInvert = client.options.getInvertMouseY().getValue() ? -1 : 1;
-            int rawX = MouseQuantizer.wholeUnits(look.yaw(), mouseStep)
-                + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.yawError(), mouseStep, aimAssist));
-            int rawY = MouseQuantizer.wholeUnits(look.pitch(), mouseStep)
-                + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouseStep, aimAssist));
+            var correction = aimCorrection.apply(current.aim, mouseStep, aimAssist);
+            int rawX = MouseQuantizer.wholeUnits(look.yaw(), mouseStep) + correction.yaw();
+            int rawY = MouseQuantizer.wholeUnits(look.pitch(), mouseStep) + correction.pitch();
             var controls = smoother.apply(action, rawX, rawY);
             appliedAction = controls.action();
             mouseX = controls.yaw();
