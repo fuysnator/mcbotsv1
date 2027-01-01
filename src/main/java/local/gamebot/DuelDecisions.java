@@ -21,4 +21,17 @@ public final class DuelDecisions {
 
     public static String headKey(String state) { return state + ",H2"; }
     public static String bodyKey(String state) { return state + ",B2"; }
+
+    static Masks focus(Masks masks, int focus) {
+        if (focus == 0) return masks;
+        boolean[] body = masks.body().clone();
+        for (int i = 0; i < body.length; i++) {
+            var a = TabularAgent.ACTIONS.get(i);
+            boolean move = a.forward() != 0 || a.strafe() != 0 || a.jump() || a.sprint();
+            if ((focus == 1 || focus == 3) && move || (focus == 1 || focus == 2) && a.attack()) body[i] = false;
+        }
+        boolean any = false; for (boolean b : body) any |= b;
+        if (!any) body[DrillPolicy.body(0, 0)] = true;
+        return new Masks(masks.head(), body);
+    }
 }

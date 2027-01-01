@@ -52,6 +52,7 @@ public final class GameBotClient implements ClientModInitializer {
     private TabularAgent agent = new TabularAgent(new Random());
     private final DecisionHud hud = new DecisionHud();
     private final ControlSmoother smoother = new ControlSmoother();
+    private final OpponentMemory memory = new OpponentMemory();
     private TabularAgent.Action appliedAction;
     private final Set<Long> visited = new HashSet<>();
     private Path model = FabricLoader.getInstance().getConfigDir().resolve("gamebot-q.tsv");
@@ -286,6 +287,7 @@ public final class GameBotClient implements ClientModInitializer {
         p.setProperty("training", "" + training); p.setProperty("replay", "" + agent.replayUpdates());
         p.setProperty("explore", "" + agent.explorationPercent()); p.setProperty("aimassist", "" + aimAssist);
         p.setProperty("smooth", "" + smoother.percent());
+        p.setProperty("neural", "" + agent.neuralEnabled());
         return p;
     }
 
@@ -298,6 +300,7 @@ public final class GameBotClient implements ClientModInitializer {
     private void applyLocalProfileSettings(Properties p) {
         if (p.isEmpty()) return;
         training = Boolean.parseBoolean(p.getProperty("training", "" + training));
+        agent.setNeuralEnabled(Boolean.parseBoolean(p.getProperty("neural", "" + agent.neuralEnabled())));
         agent.setReplayUpdates(LearningProfiles.number(p, "replay", agent.replayUpdates(), 0, 16));
         agent.setExplorationPercent(LearningProfiles.number(p, "explore", agent.explorationPercent(), -1, 100));
         aimAssist = LearningProfiles.number(p, "aimassist", aimAssist, 0, 100);
@@ -305,8 +308,8 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private ProfilePayload localSnapshot(String message) throws IOException {
-        return new ProfilePayload(false, profiles.active(), profiles.names(), training, agent.replayUpdates(),
-            agent.explorationPercent(), aimAssist, smoother.percent(), 0, 0, message);
+        return new ProfilePayload(false, profiles.active(), profiles.names(), training, agent.neuralEnabled(), false, 0, agent.replayUpdates(),
+            agent.explorationPercent(), aimAssist, smoother.percent(), 0, 0, -1, 0, 0, 0, 0, 0, message);
     }
 
     private void handleLocalProfile(ProfileRequest request) {
@@ -337,6 +340,7 @@ public final class GameBotClient implements ClientModInitializer {
                     || request.aim() < 0 || request.aim() > 100 || request.smooth() < 0 || request.smooth() > 100)
                     throw new IllegalArgumentException("Settings are outside their allowed ranges.");
                 training = request.training(); agent.setReplayUpdates(request.replay()); agent.setExplorationPercent(request.explore());
+                agent.setNeuralEnabled(request.neural());
                 aimAssist = request.aim(); smoother.setPercent(request.smooth()); agent.clearReplay(); previous = null;
                 profiles.saveSettings(profiles.active(), localProfileSettings()); message = "Settings saved.";
             } else message = "Settings refreshed.";
@@ -419,6 +423,7 @@ public final class GameBotClient implements ClientModInitializer {
 
     private void stop(MinecraftClient client, boolean announce) {
         smoother.reset();
+        memory.reset();
         if (previous != null && client.player != null && client.world != null) {
             Observation current = observe(client);
             settle(current, true, 0);
@@ -557,6 +562,7 @@ public final class GameBotClient implements ClientModInitializer {
             mouseY = controls.pitch() * mouseInvert;
             if (appliedAction.attack() && !client.options.attackKey.isUnbound()) {
                 KeyBinding.onKeyPressed(InputUtil.fromTranslationKey(client.options.attackKey.getBoundKeyTranslationKey()));
+                if (mode == Mode.DUEL) hitBonuses -= 0.08;
                 ticksSinceAttack = 0;
             }
             if (appliedAction.use() && !client.options.useKey.isUnbound()) {
@@ -613,7 +619,9 @@ public final class GameBotClient implements ClientModInitializer {
                 distance = candidate;
             }
         }
-        DuelAim.Sample aim = mode == Mode.DUEL && target != null ? DuelSight.sample(player, target) : null;
+        if (mode == Mode.DUEL && target != null) memory.observe(target.getUuid(), client.world.getTime(), target.getX(), target.getZ());
+        else memory.reset();
+        DuelAim.Sample aim = mode == Mode.DUEL && target != null ? DuelSight.sample(player, target, memory.leadX(), memory.leadZ()) : null;
         double dx = 0, dz = 0, dy = 0;
         if (target != null) {
             dx = target.getX() - player.getX();
@@ -670,7 +678,7 @@ public final class GameBotClient implements ClientModInitializer {
 
     private String stateKey(Observation observation) {
         return mode == Mode.DUEL ? observation.state + "," + swordCycle.phase().ordinal() + "," + swordCycle.lingerBand()
-            + ",P4," + duelPolicy.searchDirection() + "," + DuelPolicy.rangeBand(observation.combatRange)
+            + ",P4," + duelPolicy.searchDirection() + "," + DuelPolicy.rangeBand(observation.combatRange) + ",M," + memory.bands()
             : observation.state;
     }
 
@@ -738,7 +746,7 @@ public final class GameBotClient implements ClientModInitializer {
         pendingHits.removeIf(hit -> combatTick - hit.tick() > 20);
         for (HitSample hit : pendingHits) {
             if (hit.target().getHealth() < hit.health()) {
-                hitBonuses += 1 + CombatRewards.bonus(hit.distance(), hit.charge(), hit.critical());
+                hitBonuses += 1.08 + CombatRewards.bonus(hit.distance(), hit.charge(), hit.critical());
                 swordCycle.hit();
                 pendingHits.clear();
                 return;

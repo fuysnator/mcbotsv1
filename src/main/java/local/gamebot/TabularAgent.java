@@ -26,18 +26,10 @@ public final class TabularAgent {
     private static final int REPLAY_CAPACITY = 12000;
     private static final int REPLAY_WARMUP = 32;
     private record Experience(String state, int action, double reward, String next, boolean terminal, boolean[] allowed) {}
-    private static final class Replay {
-        final Experience[] entries = new Experience[REPLAY_CAPACITY];
-        int size;
-        int cursor;
-        void add(Experience entry) {
-            entries[cursor] = entry;
-            cursor = (cursor + 1) % entries.length;
-            if (size < entries.length) size++;
-        }
-    }
     private final Map<String, double[]> values = new HashMap<>();
-    private final Map<String, Replay> replays = new HashMap<>();
+    private final Map<String, PriorityReplay<Experience>> replays = new HashMap<>();
+    private NeuralValue neural;
+    private boolean neuralEnabled;
     private final Random random;
     private long decisions;
     // Measured in two-tick intervals to preserve exploration decay across versions.
@@ -141,6 +133,13 @@ public final class TabularAgent {
     }
 
     public int replayUpdates() { return replayUpdates; }
+    public boolean neuralEnabled() { return neuralEnabled; }
+    public void setNeuralEnabled(boolean enabled) {
+        if (neuralEnabled == enabled) return;
+        neuralEnabled = enabled;
+        if (enabled && neural == null) neural = new NeuralValue();
+        replays.clear();
+    }
     public void clearReplay() { replays.clear(); }
     public int explorationPercent() { return explorationPercent; }
     public long updates() { return updates; }
@@ -186,7 +185,14 @@ public final class TabularAgent {
     }
 
     public void seedFrom(String state, String legacyState) {
+        if (neuralEnabled && state.startsWith("DUEL,")) return;
         double[] legacy = values.get(legacyState);
+        if (legacy == null && legacyState.contains(",M,")) {
+            String old = legacyState.substring(0, legacyState.indexOf(",M,"));
+            String suffix = state.endsWith(",H2") ? ",H2" : state.endsWith(",B2") ? ",B2" : "";
+            legacy = values.get(old + suffix);
+            if (legacy == null) legacy = values.get(old);
+        }
         if (legacy != null && !values.containsKey(state)) {
             double[] seed = legacy.clone();
             for (int i = 0; i < seed.length; i++) seed[i] *= 0.25;
@@ -194,8 +200,26 @@ public final class TabularAgent {
         }
     }
 
+    private double[] neuralPrior(String state) {
+        double[] exact = values.get(state);
+        if (exact != null) return exact;
+        int motion = state.indexOf(",M,");
+        if (motion < 0) return null;
+        String old = state.substring(0, motion);
+        String suffix = state.endsWith(",H2") ? ",H2" : state.endsWith(",B2") ? ",B2" : "";
+        double[] prior = values.get(old + suffix);
+        return prior != null ? prior : values.get(old);
+    }
+
     public int choose(String state, boolean training, boolean swordOnly, boolean[] allowed, boolean[] guided, double ageIncrement) {
-        double[] row = values.computeIfAbsent(state, ignored -> new double[ACTIONS.size()]);
+        boolean useNeural = neuralEnabled && state.startsWith("DUEL,");
+        double[] row = useNeural || !training ? values.getOrDefault(state, new double[ACTIONS.size()])
+            : values.computeIfAbsent(state, ignored -> new double[ACTIONS.size()]);
+        if (!useNeural && !training && !values.containsKey(state)) {
+            double[] priorRow = neuralPrior(state);
+            if (priorRow != null) row = priorRow;
+        }
+        double[] prior = useNeural ? neuralPrior(state) : null;
         List<Integer> candidates = candidates(swordOnly, allowed);
         double exploration = training ? epsilon() : 0;
         if (training) {
@@ -218,15 +242,18 @@ public final class TabularAgent {
             }
             return candidates.get(random.nextInt(candidates.size()));
         }
+        float[] predicted = useNeural ? neural.predict(state) : null;
         double best = Double.NEGATIVE_INFINITY;
         int chosen = 0;
         int ties = 0;
         for (int i : candidates) {
-            if (row[i] > best) {
-                best = row[i];
+            double score = predicted == null ? row[i] : predicted[i] + (prior == null ? 0 :
+                .25 * Math.max(0, 1 - neural.steps() / 5000.0) * prior[i]);
+            if (score > best) {
+                best = score;
                 chosen = i;
                 ties = 1;
-            } else if (row[i] == best && random.nextInt(++ties) == 0) {
+            } else if (score == best && random.nextInt(++ties) == 0) {
                 chosen = i;
             }
         }
@@ -247,7 +274,13 @@ public final class TabularAgent {
     }
 
     public DecisionPayload describe(String state, int selected, float reward, boolean swordOnly, boolean[] allowed) {
-        double[] row = values.computeIfAbsent(state, ignored -> new double[ACTIONS.size()]);
+        double[] row;
+        if (neuralEnabled && state.startsWith("DUEL,")) {
+            float[] prediction = neural.predict(state); double[] prior = neuralPrior(state);
+            row = new double[prediction.length];
+            for (int i = 0; i < row.length; i++) row[i] = prediction[i] + (prior == null ? 0 :
+                .25 * Math.max(0, 1 - neural.steps() / 5000.0) * prior[i]);
+        } else row = values.computeIfAbsent(state, ignored -> new double[ACTIONS.size()]);
         List<Integer> indices = candidates(swordOnly, allowed);
         indices.sort(Comparator.<Integer>comparingDouble(i -> row[i]).reversed());
         String[] labels = new String[DecisionPayload.BARS];
@@ -290,21 +323,28 @@ public final class TabularAgent {
     }
 
     public void learn(String state, int action, double reward, String next, boolean terminal, boolean[] nextAllowed) {
-        update(state, action, reward, next, terminal, nextAllowed);
+        double error = update(state, action, reward, next, terminal, nextAllowed, 1);
         if (replayUpdates == 0) return;
         int separator = state.indexOf(',');
         String task = separator < 0 ? state : state.substring(0, separator);
-        Replay replay = replays.computeIfAbsent(task, ignored -> new Replay());
-        if (replay.size >= REPLAY_WARMUP) {
+        if (state.endsWith(",H2")) task += "/head";
+        if (state.endsWith(",B2")) task += "/body";
+        PriorityReplay<Experience> replay = replays.computeIfAbsent(task, ignored -> new PriorityReplay<>(REPLAY_CAPACITY));
+        if (replay.size() >= REPLAY_WARMUP) {
             for (int i = 0; i < replayUpdates; i++) {
-                Experience e = replay.entries[random.nextInt(replay.size)];
-                update(e.state, e.action, e.reward, e.next, e.terminal, e.allowed);
+                var sample = replay.sample(random); Experience e = sample.value();
+                double td = update(e.state, e.action, e.reward, e.next, e.terminal, e.allowed, sample.weight());
+                replay.update(sample.slot(), td);
             }
         }
-        replay.add(new Experience(state, action, reward, next, terminal, nextAllowed == null ? null : nextAllowed.clone()));
+        replay.add(new Experience(state, action, reward, next, terminal, nextAllowed == null ? null : nextAllowed.clone()), error);
     }
 
-    private void update(String state, int action, double reward, String next, boolean terminal, boolean[] nextAllowed) {
+    private double update(String state, int action, double reward, String next, boolean terminal, boolean[] nextAllowed, double weight) {
+        if (neuralEnabled && state.startsWith("DUEL,")) {
+            double error = neural.learn(state, action, reward, next, terminal, nextAllowed, weight, GAMMA);
+            updates++; return error;
+        }
         double[] row = values.computeIfAbsent(state, ignored -> new double[ACTIONS.size()]);
         double future = 0;
         if (!terminal) {
@@ -315,8 +355,10 @@ public final class TabularAgent {
                 if (nextAllowed == null || nextAllowed[i]) future = Math.max(future, nextRow[i]);
             if (!Double.isFinite(future)) throw new IllegalArgumentException("No available actions");
         }
-        row[action] += ALPHA * (reward + GAMMA * future - row[action]);
+        double error = reward + GAMMA * future - row[action];
+        row[action] += ALPHA * weight * error;
         updates++;
+        return Math.abs(error);
     }
 
     public void save(Path path) throws IOException {
@@ -335,9 +377,12 @@ public final class TabularAgent {
         } catch (AtomicMoveNotSupportedException e) {
             Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
         }
+        if (neural != null) neural.save(path);
     }
 
     public void load(Path path) throws IOException {
+        NeuralValue loadedNeural = NeuralValue.load(path);
+        neural = loadedNeural != null ? loadedNeural : (neuralEnabled ? new NeuralValue() : null);
         if (!Files.exists(path)) return;
         List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
         if (lines.isEmpty()) throw new IOException("Empty model");

@@ -90,6 +90,8 @@ public final class GameBotArena implements ModInitializer {
     private int explorationPercent = -1;
     private int aimAssist = 10;
     private int smoothing = 35;
+    private boolean neural, automaticCurriculum = true;
+    private int focus;
     private boolean restoreArena = true;
     private int delay = 3;
     private int timeout = 120;
@@ -137,11 +139,14 @@ public final class GameBotArena implements ModInitializer {
             }
             npcBrain = new NpcBrain(profiles == null ? learning.model() : profiles.model(profiles.active()));
             npcBrain.configureLearning(replayUpdates, explorationPercent);
+            npcBrain.setNeural(neural);
+            npcBrain.setFocus(focus);
             npcBrain.setAimAssist(aimAssist);
             npcBrain.setSmoothing(smoothing);
             selfPlay = new SelfPlay(server.getSavePath(WorldSavePath.ROOT).resolve("gamebot-selfplay.properties"),
                 npcBrain, profiles == null ? learning.history() : profiles.history(profiles.active()));
             selfPlay.settings(training, aimAssist, smoothing, delay, timeout);
+            selfPlay.setCurriculum(automaticCurriculum);
             selfPlay.load(server);
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
@@ -364,6 +369,8 @@ public final class GameBotArena implements ModInitializer {
         p.setProperty("training", "" + training); p.setProperty("replay", "" + replayUpdates);
         p.setProperty("explore", "" + explorationPercent); p.setProperty("aimassist", "" + aimAssist);
         p.setProperty("smooth", "" + smoothing); p.setProperty("delay", "" + delay); p.setProperty("timeout", "" + timeout);
+        p.setProperty("neural", "" + neural); p.setProperty("curriculum", "" + automaticCurriculum);
+        p.setProperty("focus", "" + focus);
         return p;
     }
 
@@ -374,6 +381,9 @@ public final class GameBotArena implements ModInitializer {
     private void applyProfileSettings(Properties p) {
         if (p.isEmpty()) return;
         training = Boolean.parseBoolean(p.getProperty("training", "" + training));
+        neural = Boolean.parseBoolean(p.getProperty("neural", "" + neural));
+        automaticCurriculum = Boolean.parseBoolean(p.getProperty("curriculum", "" + automaticCurriculum));
+        focus = setting(p, "focus", focus, 0, 3);
         replayUpdates = setting(p, "replay", replayUpdates, 0, 16);
         explorationPercent = setting(p, "explore", explorationPercent, -1, 100);
         aimAssist = setting(p, "aimassist", aimAssist, 0, 100);
@@ -391,8 +401,10 @@ public final class GameBotArena implements ModInitializer {
     private void sendProfiles(ServerPlayerEntity player, boolean open, String message) {
         if (profiles == null || !ServerPlayNetworking.canSend(player, ProfilePayload.ID)) return;
         try {
+            Curriculum.Report report = selfPlay == null ? new Curriculum.Report(0, 0, 0, new SkillScores.Snapshot(0, 0, 0, 0, 0)) : selfPlay.curriculumReport();
             ServerPlayNetworking.send(player, new ProfilePayload(open, profiles.active(), profiles.names(), training,
-                replayUpdates, explorationPercent, aimAssist, smoothing, delay, timeout,
+                neural, automaticCurriculum, focus, replayUpdates, explorationPercent, aimAssist, smoothing, delay, timeout,
+                report.stage(), report.rounds(), report.wins(), report.skills().aim(), report.skills().move(), report.skills().timing(),
                 message.substring(0, Math.min(160, message.length()))));
         } catch (IOException e) { System.err.println("[BotLearn] Could not list profiles: " + e); }
     }
@@ -425,11 +437,13 @@ public final class GameBotArena implements ModInitializer {
                 }
                 case "apply" -> {
                     if (!request.name().equals(profiles.active())) throw new IllegalArgumentException("Active profile changed. Reload settings.");
-                    if (request.replay() < 0 || request.replay() > 16 || request.explore() < -1 || request.explore() > 100
+                    if (request.focus() < 0 || request.focus() > 3 || request.replay() < 0 || request.replay() > 16 || request.explore() < -1 || request.explore() > 100
                         || request.aim() < 0 || request.aim() > 100 || request.smooth() < 0 || request.smooth() > 100
                         || request.delay() < 0 || request.delay() > 30 || request.timeout() < 0 || request.timeout() > 1800)
                         throw new IllegalArgumentException("Settings are outside their allowed ranges.");
                     training = request.training(); replayUpdates = request.replay(); explorationPercent = request.explore();
+                    neural = request.neural(); automaticCurriculum = request.curriculum();
+                    focus = request.focus();
                     aimAssist = request.aim(); smoothing = request.smooth(); delay = request.delay(); timeout = request.timeout();
                     configureProfile(); save(); sendProfiles(player, false, "Settings saved.");
                 }
@@ -444,8 +458,11 @@ public final class GameBotArena implements ModInitializer {
 
     private void configureProfile() {
         npcBrain.configureLearning(replayUpdates, explorationPercent);
+        npcBrain.setNeural(neural);
+        npcBrain.setFocus(focus);
         npcBrain.setAimAssist(aimAssist); npcBrain.setSmoothing(smoothing); npcBrain.setTraining(training);
         selfSettings();
+        if (selfPlay != null) selfPlay.setCurriculum(automaticCurriculum);
     }
 
     private int setName(ServerCommandSource s, boolean bot, String name) {
@@ -764,6 +781,7 @@ public final class GameBotArena implements ModInitializer {
     private void load() {
         botName = ""; playerName = ""; botSpawn = null; playerSpawn = null;
         auto = true; training = true; replayUpdates = 4; explorationPercent = -1; aimAssist = 10; smoothing = 35;
+        neural = false; automaticCurriculum = true; focus = 0;
         restoreArena = true; delay = 3; timeout = 120; rounds = 0; botWins = 0;
         if (config == null || !Files.exists(config)) return;
         try (var in = Files.newInputStream(config)) {

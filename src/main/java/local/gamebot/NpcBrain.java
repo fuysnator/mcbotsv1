@@ -28,6 +28,12 @@ public final class NpcBrain {
     private final ComboMeter combo = new ComboMeter();
     private final DuelPolicy policy = new DuelPolicy();
     private final ControlSmoother smoother = new ControlSmoother();
+    private final OpponentMemory memory = new OpponentMemory();
+    private final SkillScores skills = new SkillScores();
+    private TabularAgent frozen;
+    private int drill = -1;
+    private long drillTick;
+    private int focus;
     private Path model;
     private final double scale = MouseQuantizer.scale(0.5, false);
     private final MouseQuantizer.WholeStep mouse = MouseQuantizer.wholeStep(scale);
@@ -68,6 +74,17 @@ public final class NpcBrain {
     /** Independent controls and rewards, with a shared policy on the server thread. */
     public NpcBrain fork() { return new NpcBrain(this); }
     public void flush() { save(); }
+    Path modelPath() { return modelOwner.model; }
+    void saveCheckpoint(Path path) throws IOException { modelOwner.agent.save(path); }
+    SkillScores.Snapshot skillScores() { return skills.snapshot(); }
+    void setOpponent(int drill, TabularAgent frozen) { this.drill = drill; this.frozen = frozen; }
+    void setNeural(boolean enabled) { modelOwner.agent.setNeuralEnabled(enabled); }
+    boolean neuralEnabled() { return modelOwner.agent.neuralEnabled(); }
+    int focus() { return modelOwner.focus; }
+    void setFocus(int focus) {
+        if (focus < 0 || focus > 3) throw new IllegalArgumentException("Invalid practice focus");
+        if (modelOwner.focus != focus) { modelOwner.focus = focus; modelOwner.agent.clearReplay(); }
+    }
 
     /** Load first and save the current policy before replacing the shared learner. */
     public void switchModel(Path next) throws IOException {
@@ -77,6 +94,7 @@ public final class NpcBrain {
         replacement.load(next);
         replacement.setReplayUpdates(agent.replayUpdates());
         replacement.setExplorationPercent(agent.explorationPercent());
+        replacement.setNeuralEnabled(agent.neuralEnabled());
         if (canSave && agent.decisions() > 0) agent.save(model);
         agent = replacement;
         model = next;
@@ -88,7 +106,7 @@ public final class NpcBrain {
     public void resetLearningState() {
         previous = null;
         hitReward = lastReward = roundCarrots = 0;
-        cycle.reset(); combo.reset(); policy.reset(); smoother.reset();
+        cycle.reset(); combo.reset(); policy.reset(); smoother.reset(); memory.clear();
     }
 
     public void configureLearning(int replay, int exploration) {
@@ -122,7 +140,7 @@ public final class NpcBrain {
     }
 
     public void start(boolean training) {
-        this.training = training;
+        this.training = training && drill < 0 && frozen == null;
         running = true;
         previous = null;
         hitReward = 0;
@@ -130,11 +148,14 @@ public final class NpcBrain {
         roundCarrots = 0;
         cycle.reset();
         smoother.reset();
+        memory.clear();
+        skills.reset(); drillTick = 0;
         combo.reset();
         policy.reset();
     }
 
     public void setTraining(boolean value) {
+        value = value && drill < 0 && frozen == null;
         if (training == value) return;
         training = value;
         previous = null;
@@ -172,16 +193,24 @@ public final class NpcBrain {
         if (!running || !bot.isAlive() || target == null || !target.isAlive()
             || bot.getEntityWorld() != target.getEntityWorld()) return null;
         Observation current = observe(bot, target);
+        skills.observe(current.aim != null && current.aim.aimed(), current.range);
         if (previous != null) settle(current, false, 0);
         var masks = masks(current);
         String base = key(current);
         previousHeadState = DuelDecisions.headKey(base);
         previousState = DuelDecisions.bodyKey(base);
-        modelOwner.agent.seedFrom(previousHeadState, base);
-        modelOwner.agent.seedFrom(previousState, base);
-        headIndex = modelOwner.agent.choose(previousHeadState, training, true, masks.head(),
-            DuelAim.explorationActions(masks.head(), current.aim), DuelTiming.STEP_TICKS / 4.0);
-        actionIndex = modelOwner.agent.choose(previousState, training, true, masks.body(), null, DuelTiming.STEP_TICKS / 4.0);
+        if (drill >= 0) {
+            headIndex = DrillPolicy.head(current.aim, masks.head());
+            actionIndex = DrillPolicy.body(drill, drillTick++);
+        } else {
+            TabularAgent chooser = frozen == null ? modelOwner.agent : frozen;
+            if (frozen == null) {
+                chooser.seedFrom(previousHeadState, base); chooser.seedFrom(previousState, base);
+            }
+            headIndex = chooser.choose(previousHeadState, training, true, masks.head(),
+                DuelAim.explorationActions(masks.head(), current.aim), DuelTiming.STEP_TICKS / 4.0);
+            actionIndex = chooser.choose(previousState, training, true, masks.body(), null, DuelTiming.STEP_TICKS / 4.0);
+        }
         choicesTotal += DuelTiming.DECISIONS_PER_TICK;
         if (current.aim != null) {
             aimSamples++;
@@ -197,7 +226,10 @@ public final class NpcBrain {
             + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouse, aimAssist));
         var controls = smoother.apply(action, yawUnits, pitchUnits);
         apply(bot, controls.action(), controls.yaw(), controls.pitch());
-        if (controls.action().attack()) attack(bot, target);
+        if (controls.action().attack()) {
+            skills.attempt(); hitReward -= 0.08;
+            if (attack(bot, target)) hitReward += 0.08;
+        }
         if (!running) return null;
         return describe && (choicesTotal - DuelTiming.DECISIONS_PER_TICK) % 8 == 0
             ? modelOwner.agent.describePair(previousState, headIndex, actionIndex, (float) lastReward, masks.body()) : null;
@@ -213,15 +245,15 @@ public final class NpcBrain {
         bot.setHeadYaw(bot.getYaw());
     }
 
-    private void attack(ArenaNpc bot, ServerPlayerEntity target) {
+    private boolean attack(ArenaNpc bot, ServerPlayerEntity target) {
         Vec3d eye = bot.getEyePos();
         Vec3d end = eye.add(bot.getRotationVec(1).multiply(3.0));
         var ray = target.getBoundingBox().expand(target.getTargetingMargin()).raycast(eye, end);
-        if (ray.isEmpty()) return;
+        if (ray.isEmpty()) return false;
         var block = bot.getEntityWorld().raycast(new RaycastContext(eye, end, RaycastContext.ShapeType.OUTLINE,
             RaycastContext.FluidHandling.NONE, bot));
         double distance = eye.distanceTo(ray.get());
-        if (block.getType() != HitResult.Type.MISS && eye.distanceTo(block.getPos()) < distance) return;
+        if (block.getType() != HitResult.Type.MISS && eye.distanceTo(block.getPos()) < distance) return false;
         float charge = bot.getAttackCooldownProgress(0.5F);
         boolean crit = charge > 0.9F && critical(bot);
         float before = target.getHealth() + target.getAbsorptionAmount();
@@ -231,10 +263,13 @@ public final class NpcBrain {
         float after = target.getHealth() + target.getAbsorptionAmount();
         if (after < before) {
             hitsTotal++;
+            skills.hit(charge);
             hitReward += 1 + Math.min(8, before - after) * 0.35
                 + CombatRewards.bonus(distance, charge, crit) + combo.dealt(bot.getEntityWorld().getTime());
             cycle.hit();
+            return true;
         }
+        return false;
     }
 
     private static boolean critical(PlayerEntity p) {
@@ -256,7 +291,9 @@ public final class NpcBrain {
         boolean visible = distance <= 24 && Math.abs(relative) <= 90 && bot.canSee(target);
         int bearing = !visible ? 9 : relative < -60 ? 0 : relative < -30 ? 1 : relative < -8 ? 2 :
             relative <= 8 ? 3 : relative <= 30 ? 4 : relative <= 60 ? 5 : 6;
-        DuelAim.Sample aim = visible ? DuelSight.sample(bot, target) : null;
+        if (visible) memory.observe(target.getUuid(), bot.getEntityWorld().getTime(), target.getX(), target.getZ());
+        else memory.reset();
+        DuelAim.Sample aim = visible ? DuelSight.sample(bot, target, memory.leadX(), memory.leadZ()) : null;
         float error = aim == null ? 0 : aim.pitchError();
         int vertical = !visible ? 1 : error < -15 ? 0 : error > 15 ? 2 : 1;
         double range = visible ? distance : Double.POSITIVE_INFINITY;
@@ -280,11 +317,12 @@ public final class NpcBrain {
 
     private boolean[] options(Observation o) { return policy.options(o.bearing, o.range, cycle.phase(), o.aim != null && o.aim.aimed()); }
     private DuelDecisions.Masks masks(Observation o) {
-        return DuelDecisions.split(options(o), Double.isFinite(o.range) && o.bearing != 9);
+        return DuelDecisions.focus(DuelDecisions.split(options(o), Double.isFinite(o.range) && o.bearing != 9), modelOwner.focus);
     }
     private String key(Observation o) {
         return o.state + "," + cycle.phase().ordinal() + "," + cycle.lingerBand() + ",P4," + policy.searchDirection()
-            + "," + DuelPolicy.rangeBand(o.range) + ",C," + o.combo + ",P5";
+            + "," + DuelPolicy.rangeBand(o.range) + ",C," + o.combo + ",P5,M," + memory.bands()
+            + (modelOwner.focus == 0 ? "" : ",F," + modelOwner.focus);
     }
 
     private void settle(Observation current, boolean terminal, double bonus) {

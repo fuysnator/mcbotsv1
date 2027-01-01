@@ -2,13 +2,23 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.18.0 mod JAR](dist/minecraft-game-bot-1.18.0.jar) can be installed directly.
+The included [1.19.0 mod JAR](dist/minecraft-game-bot-1.19.0.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.18.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.19.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+
+## Training upgrades
+
+Open `/botlearn profiles` and use **Settings** to toggle the neural policy and automatic curriculum. The neural policy is optional and defaults off. It trains a small action-value network with a delayed target network and a temporary warm start from existing Q values. Neural mode keeps the old table available without adding new table entries. `/gamebot profiles` also offers the neural toggle for local control. Prioritized replay is used for both policies when replay updates are enabled.
+
+The automatic curriculum starts with a stationary opponent, moves to a predictable moving opponent, then uses saved opponents and full self-play. Promotion requires at least 12 rounds and a 65% win rate in the current window. Earlier stages can be revisited after sustained losses. Saved opponents are frozen during matches. The four most recent checkpoints are available for selection, and older checkpoint files remain on disk in the profile's `checkpoints` folder.
+
+The **Skills** tab reports aim accuracy, time at useful range and charged hits per swing. Choose an aim, movement or timing practice mode and apply it for focused drills. Choose **Full duel** to resume normal curriculum progression. The displayed scores cover the profile's training rounds. Refresh the tab to fetch the latest totals.
+
+Both client and NPC learners use short-term opponent motion estimates to adjust their aim target. NPC self-play includes hit and damage rewards, match outcomes and a small penalty for missed swings. Existing profiles remain available. Neural weights are stored beside each profile's Q table in a `.nn` file, and curriculum state is stored in `curriculum.properties`.
 
 ## Learning profiles
 

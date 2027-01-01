@@ -40,6 +40,8 @@ final class SelfPlay {
     private final Path file;
     private final NpcBrain policy;
     private TrainingHistory history;
+    private Curriculum curriculum;
+    private boolean automaticCurriculum = true;
     private final Map<UUID, Integer> historyViewers = new HashMap<>();
     private long historySentMinute = -1;
     private final Map<Integer, Arena> arenas = new LinkedHashMap<>();
@@ -80,6 +82,7 @@ final class SelfPlay {
         final BlockPos floor;
         long numberA, numberB;
         boolean enabled;
+        boolean trainB = true;
         final SelfPlayScore score = new SelfPlayScore();
         ArenaNpc a, b;
         NpcBrain brainA, brainB;
@@ -99,15 +102,21 @@ final class SelfPlay {
     SelfPlay(Path file, NpcBrain policy, TrainingHistory history) {
         this.file = file; this.policy = policy;
         this.history = history;
+        curriculum = new Curriculum(policy.modelPath());
     }
+
+    void setCurriculum(boolean enabled) { automaticCurriculum = enabled; }
+    Curriculum.Report curriculumReport() { return curriculum.report(); }
 
     void checkpointProfile() throws IOException {
         for (Arena arena : arenas.values()) collect(arena);
         if (!history.checkpoint(System.currentTimeMillis() / 1000, true)) throw new IOException("Could not save profile history.");
+        curriculum.save();
     }
 
     void switchHistory(TrainingHistory next) {
         history = next;
+        curriculum = new Curriculum(policy.modelPath());
         historySentMinute = -1;
         for (Arena arena : arenas.values()) {
             if (arena.brainA != null) {
@@ -302,15 +311,25 @@ final class SelfPlay {
         var world = a.world(server);
         if (world == null || a.a == null || a.b == null || a.a.isRemoved() || a.b.isRemoved())
             throw new IOException("Arena bots or dimension are missing.");
-        a.a.refreshPositionAndAngles(a.floor.getX() - 2.0, a.floor.getY() + 1, a.floor.getZ() + 0.5, -90, 0);
-        a.b.refreshPositionAndAngles(a.floor.getX() + 3.0, a.floor.getY() + 1, a.floor.getZ() + 0.5, 90, 0);
+        int focus = policy.focus();
+        a.a.refreshPositionAndAngles(a.floor.getX() + (focus == 0 ? -2.0 : -1.5), a.floor.getY() + 1, a.floor.getZ() + 0.5, -90, 0);
+        a.b.refreshPositionAndAngles(a.floor.getX() + (focus == 0 ? 3.0 : 1.7), a.floor.getY() + 1, a.floor.getZ() + 0.5, 90, 0);
         for (ArenaNpc npc : List.of(a.a, a.b)) {
             npc.setVelocity(net.minecraft.util.math.Vec3d.ZERO); npc.fallDistance = 0;
             GameBotArena.giveKit(npc);
         }
         a.result = -1; a.resetAt = -1;
         a.deadline = timeout == 0 ? -1 : server.getTicks() + timeout * 20;
-        a.brainA.start(training); a.brainB.start(training);
+        a.brainA.setOpponent(-1, null);
+        int stage = focus != 0 ? 0 : automaticCurriculum ? curriculum.stage() : 3;
+        TabularAgent frozen = null;
+        if (stage == 2 || (stage == 3 && automaticCurriculum && a.score.rounds % 3 == 0))
+            frozen = curriculum.opponent(policy, a.id + a.score.rounds);
+        if (stage == 0 || stage == 1) a.brainB.setOpponent(stage, null);
+        else if (stage == 2 && frozen == null) a.brainB.setOpponent(1, null);
+        else a.brainB.setOpponent(-1, frozen);
+        a.trainB = stage == 3 && frozen == null;
+        a.brainA.start(training); a.brainB.start(training && a.trainB);
     }
 
     boolean allowDamage(ServerPlayerEntity victim, DamageSource source) {
@@ -375,7 +394,8 @@ final class SelfPlay {
         if (a.brainA == null || a.brainB == null) return;
         long now = System.currentTimeMillis() / 1000;
         var ma = a.brainA.metrics(); var mb = a.brainB.metrics();
-        history.add(now, ma.minus(a.previousA)); history.add(now, mb.minus(a.previousB));
+        history.add(now, ma.minus(a.previousA));
+        if (a.trainB) history.add(now, mb.minus(a.previousB));
         a.previousA = ma; a.previousB = mb;
     }
 
@@ -428,6 +448,7 @@ final class SelfPlay {
         a.score.bestA = Math.max(a.score.bestA, a.brainA.bestCombo());
         a.score.bestB = Math.max(a.score.bestB, a.brainB.bestCombo());
         a.score.record(a.result, ca, cb);
+        if (training) curriculum.record(a.result, a.brainA.skillScores(), policy, automaticCurriculum && policy.focus() == 0);
         String outcome = a.result == 2 ? "timeout" : (a.result == 0 ? a.a : a.b).getName().getString() + " wins";
         broadcast(server, String.format(Locale.ROOT, "Arena #%d round %d: %s | %s %+.2f carrots | %s %+.2f carrots",
             a.id, a.score.rounds, outcome, a.a.getName().getString(), ca, a.b.getName().getString(), cb));
@@ -584,6 +605,7 @@ final class SelfPlay {
 
     /** Preserve enabled arenas for the next server start while releasing live entities and chunks. */
     void shutdown(MinecraftServer server) {
+        try { curriculum.save(); } catch (IOException e) { System.err.println("[BotLearn] Could not save curriculum: " + e); }
         save();
         for (Arena a : arenas.values()) if (a.enabled) stop(server, a);
         policy.flush();
