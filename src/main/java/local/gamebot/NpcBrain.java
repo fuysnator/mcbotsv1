@@ -27,6 +27,7 @@ public final class NpcBrain {
     private final SwordCycle cycle = new SwordCycle();
     private final ComboMeter combo = new ComboMeter();
     private final DuelPolicy policy = new DuelPolicy();
+    private final ControlSmoother smoother = new ControlSmoother();
     private final Path model;
     private final double scale = MouseQuantizer.scale(0.5, false);
     private final MouseQuantizer.WholeStep mouse = MouseQuantizer.wholeStep(scale);
@@ -62,6 +63,7 @@ public final class NpcBrain {
         model = modelOwner.model;
         agent = modelOwner.agent;
         aimAssist = owner.aimAssist;
+        smoother.setPercent(owner.smoother.percent());
     }
 
     /** Independent controls and rewards, with a shared policy on the server thread. */
@@ -90,6 +92,14 @@ public final class NpcBrain {
         }
     }
 
+    public void setSmoothing(int percent) {
+        if (smoother.percent() != percent) {
+            smoother.setPercent(percent);
+            previous = null;
+            agent.clearReplay();
+        }
+    }
+
     public void start(boolean training) {
         this.training = training;
         running = true;
@@ -98,6 +108,7 @@ public final class NpcBrain {
         lastReward = 0;
         roundCarrots = 0;
         cycle.reset();
+        smoother.reset();
         combo.reset();
         policy.reset();
     }
@@ -117,6 +128,7 @@ public final class NpcBrain {
         if (running && previous != null && target != null) settle(observe(bot, target), true, bonus);
         else if (running) { roundCarrots += bonus; carrotsTotal += bonus; }
         running = false;
+        smoother.reset();
         previous = null;
         bot.releaseInput();
         if (checkpoint) save();
@@ -162,8 +174,9 @@ public final class NpcBrain {
             + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.yawError(), mouse, aimAssist));
         int pitchUnits = MouseQuantizer.wholeUnits(look.pitch(), mouse)
             + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouse, aimAssist));
-        apply(bot, action, yawUnits, pitchUnits);
-        if (action.attack()) attack(bot, target);
+        var controls = smoother.apply(action, yawUnits, pitchUnits);
+        apply(bot, controls.action(), controls.yaw(), controls.pitch());
+        if (controls.action().attack()) attack(bot, target);
         if (!running) return null;
         return describe && (choicesTotal - DuelTiming.DECISIONS_PER_TICK) % 8 == 0
             ? agent.describePair(previousState, headIndex, actionIndex, (float) lastReward, masks.body()) : null;

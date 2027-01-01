@@ -51,6 +51,8 @@ public final class GameBotClient implements ClientModInitializer {
     private static final int STEP_TICKS = DuelTiming.STEP_TICKS;
     private final TabularAgent agent = new TabularAgent(new Random());
     private final DecisionHud hud = new DecisionHud();
+    private final ControlSmoother smoother = new ControlSmoother();
+    private TabularAgent.Action appliedAction;
     private final Set<Long> visited = new HashSet<>();
     private final Path model = FabricLoader.getInstance().getConfigDir().resolve("gamebot-q.tsv");
     private final Path learningConfig = FabricLoader.getInstance().getConfigDir().resolve("gamebot-training.properties");
@@ -168,6 +170,8 @@ public final class GameBotClient implements ClientModInitializer {
                     return 1;
                 })).then(literal("aimassist").then(argument("percent", IntegerArgumentType.integer(0, 100)).executes(context ->
                     setAimAssist(IntegerArgumentType.getInteger(context, "percent")))))
+                  .then(literal("smooth").then(argument("percent", IntegerArgumentType.integer(0, 100)).executes(context ->
+                    setSmoothing(IntegerArgumentType.getInteger(context, "percent")))))
                   .then(literal("replay").then(argument("updates", IntegerArgumentType.integer(0, 16)).executes(context ->
                     learningSettings(IntegerArgumentType.getInteger(context, "updates"), agent.explorationPercent()))))
                   .then(literal("explore")
@@ -229,6 +233,7 @@ public final class GameBotClient implements ClientModInitializer {
             agent.setReplayUpdates(Math.max(0, Math.min(16, replay)));
             agent.setExplorationPercent(Math.max(-1, Math.min(100, explore)));
             aimAssist = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("aimassist", "10"))));
+            smoother.setPercent(Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("smooth", "35")))));
         } catch (IOException | NumberFormatException e) {
             System.err.println("[Game Bot] Could not load training settings: " + e);
         }
@@ -241,12 +246,13 @@ public final class GameBotClient implements ClientModInitializer {
         p.setProperty("replay", "" + replay);
         p.setProperty("explore", "" + explore);
         p.setProperty("aimassist", "" + aimAssist);
+        p.setProperty("smooth", "" + smoother.percent());
         try {
             Files.createDirectories(learningConfig.getParent());
             try (var out = Files.newOutputStream(learningConfig)) { p.store(out, "Game Bot training"); }
         } catch (IOException e) { System.err.println("[Game Bot] Could not save training settings: " + e); }
         say(MinecraftClient.getInstance(), "Replay " + replay + " | exploration " + (explore < 0 ? "auto" : explore + "%")
-            + " | aim assist " + aimAssist + "%");
+            + " | aim assist " + aimAssist + "% | smoothing " + smoother.percent() + "%");
         return 1;
     }
 
@@ -257,6 +263,14 @@ public final class GameBotClient implements ClientModInitializer {
             previous = null;
             stepTicks = 0;
         }
+        return learningSettings(agent.replayUpdates(), agent.explorationPercent());
+    }
+
+    private int setSmoothing(int percent) {
+        smoother.setPercent(percent);
+        agent.clearReplay();
+        previous = null;
+        stepTicks = 0;
         return learningSettings(agent.replayUpdates(), agent.explorationPercent());
     }
 
@@ -311,6 +325,7 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private void stop(MinecraftClient client, boolean announce) {
+        smoother.reset();
         if (previous != null && client.player != null && client.world != null) {
             Observation current = observe(client);
             settle(current, true, 0);
@@ -345,6 +360,7 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private void release(MinecraftClient client) {
+        smoother.reset();
         if (!ownsKeys || client.options == null) return;
         var options = client.options;
         options.forwardKey.setPressed(false);
@@ -432,20 +448,23 @@ public final class GameBotClient implements ClientModInitializer {
                 && client.player.isUsingSpyglass();
             mouseScale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
             mouseInvert = client.options.getInvertMouseY().getValue() ? -1 : 1;
-            mouseX = MouseQuantizer.wholeUnits(look.yaw(), mouseStep)
+            int rawX = MouseQuantizer.wholeUnits(look.yaw(), mouseStep)
                 + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.yawError(), mouseStep, aimAssist));
-            mouseY = (MouseQuantizer.wholeUnits(look.pitch(), mouseStep)
-                + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouseStep, aimAssist))) * mouseInvert;
-            if (action.attack() && !client.options.attackKey.isUnbound()) {
+            int rawY = MouseQuantizer.wholeUnits(look.pitch(), mouseStep)
+                + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouseStep, aimAssist));
+            var controls = smoother.apply(action, rawX, rawY);
+            appliedAction = controls.action();
+            mouseX = controls.yaw();
+            mouseY = controls.pitch() * mouseInvert;
+            if (appliedAction.attack() && !client.options.attackKey.isUnbound()) {
                 KeyBinding.onKeyPressed(InputUtil.fromTranslationKey(client.options.attackKey.getBoundKeyTranslationKey()));
                 ticksSinceAttack = 0;
             }
-            if (action.use() && !client.options.useKey.isUnbound()) {
+            if (appliedAction.use() && !client.options.useKey.isUnbound()) {
                 KeyBinding.onKeyPressed(InputUtil.fromTranslationKey(client.options.useKey.getBoundKeyTranslationKey()));
             }
         }
-        var action = TabularAgent.ACTIONS.get(actionIndex);
-        apply(client, action);
+        apply(client, appliedAction);
         ticksSinceAttack++;
         stepTicks = (stepTicks + 1) % STEP_TICKS;
     }

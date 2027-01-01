@@ -89,6 +89,7 @@ public final class GameBotArena implements ModInitializer {
     private int replayUpdates = 4;
     private int explorationPercent = -1;
     private int aimAssist = 10;
+    private int smoothing = 35;
     private boolean restoreArena = true;
     private int delay = 3;
     private int timeout = 120;
@@ -122,9 +123,10 @@ public final class GameBotArena implements ModInitializer {
             npcBrain = new NpcBrain(learning.model());
             npcBrain.configureLearning(replayUpdates, explorationPercent);
             npcBrain.setAimAssist(aimAssist);
+            npcBrain.setSmoothing(smoothing);
             selfPlay = new SelfPlay(server.getSavePath(WorldSavePath.ROOT).resolve("gamebot-selfplay.properties"),
                 npcBrain, learning.history());
-            selfPlay.settings(training, aimAssist, delay, timeout);
+            selfPlay.settings(training, aimAssist, smoothing, delay, timeout);
             selfPlay.load(server);
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
@@ -276,6 +278,8 @@ public final class GameBotArena implements ModInitializer {
                     .then(literal("off").executes(c -> learning(c.getSource(), false)))
                     .then(literal("aimassist").then(argument("percent", IntegerArgumentType.integer(0, 100)).executes(c ->
                         setAimAssist(c.getSource(), IntegerArgumentType.getInteger(c, "percent")))))
+                    .then(literal("smooth").then(argument("percent", IntegerArgumentType.integer(0, 100)).executes(c ->
+                        setSmoothing(c.getSource(), IntegerArgumentType.getInteger(c, "percent")))))
                     .then(literal("replay").then(argument("updates", IntegerArgumentType.integer(0, 16)).executes(c ->
                         learningSettings(c.getSource(), IntegerArgumentType.getInteger(c, "updates"), explorationPercent))))
                     .then(literal("explore")
@@ -320,7 +324,7 @@ public final class GameBotArena implements ModInitializer {
         tell(s, "Use /gamebot control or /gamebot duel <player> for local player control.");
         tell(s, "bot name <name> | player name <name> | bot botspawnposition | player playerspawnposition");
         tell(s, "start | stop | reset | next | status | rounds | delay <0-30> | timeout <seconds> | auto on/off");
-        tell(s, "learn on/off | learn replay <0-16> | learn explore <0-100>/auto | learn aimassist <0-100>");
+        tell(s, "learn on/off | learn replay <0-16> | learn explore <0-100>/auto | learn aimassist <0-100> | learn smooth <0-100>");
         tell(s, "dissions | hud on/off");
         tell(s, "decisions | kit apply | swapspawns");
         tell(s, "arena pos1 | pos2 | save | on | off (optional terrain reset)");
@@ -333,7 +337,7 @@ public final class GameBotArena implements ModInitializer {
         tell(s, "Bot " + botName + " | player " + playerName + " | spawns "
             + (botSpawn != null) + "/" + (playerSpawn != null) + " | terrain " + (restoreArena && snapshot != null && snapshot.exists()));
         tell(s, "Rounds " + rounds + " | bot wins " + botWins + (resetAt >= 0 ? " | reset pending" : ""));
-        tell(s, "Replay " + replayUpdates + " | aim assist " + aimAssist + "% | explore " + (explorationPercent < 0 ? "auto" : explorationPercent + "%")
+        tell(s, "Replay " + replayUpdates + " | aim assist " + aimAssist + "% | smoothing " + smoothing + "% | explore " + (explorationPercent < 0 ? "auto" : explorationPercent + "%")
             + (npcBrain == null ? "" : String.format(java.util.Locale.ROOT, " | epsilon %.2f | updates %d", npcBrain.epsilon(), npcBrain.updates())));
         return 1;
     }
@@ -564,8 +568,14 @@ public final class GameBotArena implements ModInitializer {
         tell(s, "Aim assist " + percent + "%.");
         return 1;
     }
+    private int setSmoothing(ServerCommandSource s, int percent) {
+        smoothing = percent;
+        if (npcBrain != null) npcBrain.setSmoothing(percent);
+        selfSettings(); save();
+        tell(s, "Control smoothing " + percent + "%."); return 1;
+    }
     private void selfSettings() {
-        if (selfPlay != null) selfPlay.settings(training, aimAssist, delay, timeout);
+        if (selfPlay != null) selfPlay.settings(training, aimAssist, smoothing, delay, timeout);
     }
     private int createSelfPlay(ServerCommandSource s) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (selfPlay == null) return error(s, "Self-play is not ready.");
@@ -646,7 +656,7 @@ public final class GameBotArena implements ModInitializer {
     }
     private void load() {
         botName = ""; playerName = ""; botSpawn = null; playerSpawn = null;
-        auto = true; training = true; replayUpdates = 4; explorationPercent = -1; aimAssist = 10;
+        auto = true; training = true; replayUpdates = 4; explorationPercent = -1; aimAssist = 10; smoothing = 35;
         restoreArena = true; delay = 3; timeout = 120; rounds = 0; botWins = 0;
         if (config == null || !Files.exists(config)) return;
         try (var in = Files.newInputStream(config)) {
@@ -659,6 +669,7 @@ public final class GameBotArena implements ModInitializer {
             replayUpdates = Math.max(0, Math.min(16, Integer.parseInt(p.getProperty("replay", "4"))));
             explorationPercent = Math.max(-1, Math.min(100, Integer.parseInt(p.getProperty("explore", "-1"))));
             aimAssist = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("aimassist", "10"))));
+            smoothing = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("smooth", "35"))));
             restoreArena = Boolean.parseBoolean(p.getProperty("terrain", "true"));
             delay = Math.max(0, Math.min(30, Integer.parseInt(p.getProperty("delay", "3"))));
             timeout = Math.max(0, Math.min(1800, Integer.parseInt(p.getProperty("timeout", "120"))));
@@ -675,6 +686,7 @@ public final class GameBotArena implements ModInitializer {
         p.setProperty("auto", "" + auto); p.setProperty("training", "" + training);
         p.setProperty("replay", "" + replayUpdates); p.setProperty("explore", "" + explorationPercent);
         p.setProperty("aimassist", "" + aimAssist);
+        p.setProperty("smooth", "" + smoothing);
         p.setProperty("terrain", "" + restoreArena); p.setProperty("delay", "" + delay);
         p.setProperty("timeout", "" + timeout);
         p.setProperty("rounds", "" + rounds); p.setProperty("botWins", "" + botWins);

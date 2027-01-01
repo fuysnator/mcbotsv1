@@ -2,15 +2,17 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.16.0 mod JAR](dist/minecraft-game-bot-1.16.0.jar) can be installed directly.
+The included [1.17.0 mod JAR](dist/minecraft-game-bot-1.17.0.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.16.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.17.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
 
 ## Combined controls
+
+Control smoothing defaults to 35%. Use `/botlearn learn smooth <0-100>` for NPCs and self-play, or `/gamebot learn smooth <0-100>` for local control. Zero disables smoothing. Higher values limit changes in look speed, debounce movement reversals and sprint/jump transitions, and space out attack requests. Inputs remain discrete and Minecraft handles movement physics. Attack requests are never queued after the learner releases them. Decisions still run every tick.
 
 The duel learner makes two choices per game tick, one for look and one for movement and attacks. Both apply together, giving up to 40 choices per second at normal tick speed. Minecraft physics still runs at 20 ticks per second. Angles use whole-degree steps. Existing Q tables load and seed the new policies at reduced weight. The new policies need further training. The decision display updates less often than the learner to reduce network and rendering load.
 

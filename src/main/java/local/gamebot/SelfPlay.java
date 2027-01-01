@@ -47,6 +47,7 @@ final class SelfPlay {
     private final Map<ChunkKey, Lease> chunks = new HashMap<>();
     private int nextId = 1;
     private int aimAssist;
+    private int smoothing = 35;
     private boolean training;
     private int delay;
     private int timeout;
@@ -100,13 +101,15 @@ final class SelfPlay {
         this.history = history;
     }
 
-    void settings(boolean training, int aimAssist, int delay, int timeout) {
+    void settings(boolean training, int aimAssist, int smoothing, int delay, int timeout) {
         boolean freeze = this.training && !training;
         this.training = training; this.aimAssist = aimAssist;
+        this.smoothing = smoothing;
         this.delay = delay; this.timeout = timeout;
         for (Arena arena : arenas.values()) {
             if (arena.brainA != null) {
                 arena.brainA.setAimAssist(aimAssist); arena.brainB.setAimAssist(aimAssist);
+                arena.brainA.setSmoothing(smoothing); arena.brainB.setSmoothing(smoothing);
                 arena.brainA.setTraining(training); arena.brainB.setTraining(training);
             }
         }
@@ -273,6 +276,7 @@ final class SelfPlay {
             arena.brainA = policy.fork(); arena.brainB = policy.fork();
             arena.previousA = NpcBrain.Metrics.ZERO; arena.previousB = NpcBrain.Metrics.ZERO;
             arena.brainA.setAimAssist(aimAssist); arena.brainB.setAimAssist(aimAssist);
+            arena.brainA.setSmoothing(smoothing); arena.brainB.setSmoothing(smoothing);
             arena.enabled = true;
             reset(server, arena);
         } catch (IOException e) { stop(server, arena); throw e; }

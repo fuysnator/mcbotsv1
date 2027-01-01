@@ -5,6 +5,20 @@ import java.util.Random;
 
 public final class TabularAgentTest {
     public static void main(String[] args) throws Exception {
+        var smooth = new ControlSmoother();
+        smooth.setPercent(100);
+        var input = new TabularAgent.Action(1, 0, 0, 0, true, true, true, false);
+        var first = smooth.apply(input, 8, -8);
+        var second = smooth.apply(input, 8, -8);
+        if (first.yaw() != 1 || first.pitch() != -1 || second.yaw() != 2 || first.action().sprint()
+            || first.action().attack() == second.action().attack()) throw new AssertionError("Control smoothing");
+        var reverse = smooth.apply(new TabularAgent.Action(-1, 0, 0, 0, false, false, false, false), -8, 0);
+        if (reverse.action().forward() != 0 || reverse.yaw() != -1 || reverse.pitch() != 0)
+            throw new AssertionError("Direction reversal smoothing");
+        smooth.setPercent(0);
+        var bypass = smooth.apply(input, 8, -8);
+        if (!bypass.action().equals(input) || bypass.yaw() != 8 || bypass.pitch() != -8)
+            throw new AssertionError("Smoothing bypass");
         if (DuelTiming.STEP_TICKS != 1 || DuelTiming.DECISIONS_PER_TICK != 2)
             throw new AssertionError("Two decisions per game tick");
         TrainingHistoryTest.run();

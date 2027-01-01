@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "gamebot",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "name": "Game Bot",
   "description": "Duel learning and arena control for Minecraft 1.21.11.",
   "environment": "*",
