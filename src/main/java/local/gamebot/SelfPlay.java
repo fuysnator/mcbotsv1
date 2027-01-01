@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -50,6 +51,20 @@ final class SelfPlay {
     private int delay;
     private int timeout;
     private boolean publishedRunning;
+    private final ArrayDeque<CreateBatch> creationQueue = new ArrayDeque<>();
+    private int nextCreationTick;
+
+    private static final class CreateBatch {
+        final String dimension;
+        final BlockPos origin;
+        final UUID requester;
+        final int requested;
+        int remaining;
+        CreateBatch(String dimension, BlockPos origin, UUID requester, int count) {
+            this.dimension = dimension; this.origin = origin; this.requester = requester;
+            requested = remaining = count;
+        }
+    }
 
     private record ChunkKey(ServerWorld world, int x, int z) {}
     private static final class Lease {
@@ -99,11 +114,13 @@ final class SelfPlay {
     }
 
     int create(MinecraftServer server, ServerPlayerEntity creator) throws IOException {
+        return create(server, creator.getEntityWorld(), creator.getBlockPos().up(7));
+    }
+
+    private int create(MinecraftServer server, ServerWorld world, BlockPos origin) throws IOException {
         if (arenas.size() >= SelfPlayStatsPayload.MAX_ARENAS) throw new IOException("Arena registration limit reached.");
-        if (runningCount() >= MAX_RUNNING) throw new IOException("At most " + MAX_RUNNING + " self-play arenas may run at once.");
-        ServerWorld world = creator.getEntityWorld();
+        if (runningCount() + pendingCount() >= MAX_RUNNING) throw new IOException("At most " + MAX_RUNNING + " self-play arenas may run at once.");
         if (!world.isPvpEnabled()) throw new IOException("Enable PvP before creating a self-play arena.");
-        BlockPos origin = creator.getBlockPos().up(7);
         BlockPos floor = null;
         // Search a grid above the creator so repeated commands create separate arenas.
         search: for (int ring = 0; ring <= 3; ring++) {
@@ -121,6 +138,51 @@ final class SelfPlay {
         try { start(server, arena); }
         catch (IOException e) { arenas.remove(arena.id); save(); throw e; }
         save(); return arena.id;
+    }
+
+    int queueCreate(MinecraftServer server, ServerPlayerEntity creator, int count) throws IOException {
+        if (count < 1 || count > MAX_RUNNING) throw new IOException("Choose 1–" + MAX_RUNNING + " arenas.");
+        if (runningCount() + pendingCount() + count > MAX_RUNNING)
+            throw new IOException("Only " + (MAX_RUNNING - runningCount() - pendingCount()) + " running slots remain.");
+        if (arenas.size() + pendingCount() + count > SelfPlayStatsPayload.MAX_ARENAS)
+            throw new IOException("Arena registration limit reached.");
+        var world = creator.getEntityWorld();
+        if (!world.isPvpEnabled()) throw new IOException("Enable PvP before creating a self-play arena.");
+        creationQueue.add(new CreateBatch(world.getRegistryKey().getValue().toString(),
+            creator.getBlockPos().up(7), creator.getUuid(), count));
+        nextCreationTick = server.getTicks();
+        return pendingCount();
+    }
+
+    int pendingCount() { return creationQueue.stream().mapToInt(b -> b.remaining).sum(); }
+
+    int cancelCreation() {
+        int count = pendingCount();
+        creationQueue.clear();
+        return count;
+    }
+
+    private void batchMessage(MinecraftServer server, CreateBatch batch, String message) {
+        var player = server.getPlayerManager().getPlayer(batch.requester);
+        if (player != null) player.sendMessage(Text.literal("[BotLearn] " + message), false);
+        else System.out.println("[BotLearn] " + message);
+    }
+
+    private void processCreation(MinecraftServer server) {
+        if (creationQueue.isEmpty() || server.getTicks() < nextCreationTick) return;
+        CreateBatch batch = creationQueue.peek();
+        batch.remaining--; // Release this slot before creating the arena.
+        try {
+            var world = server.getWorld(RegistryKey.of(RegistryKeys.WORLD, Identifier.of(batch.dimension)));
+            if (world == null) throw new IOException("Creation dimension is missing.");
+            int id = create(server, world, batch.origin);
+            batchMessage(server, batch, "Created arena #" + id + " (" + (batch.requested - batch.remaining) + "/" + batch.requested + ").");
+            if (batch.remaining == 0) creationQueue.remove();
+        } catch (IOException e) {
+            creationQueue.remove();
+            batchMessage(server, batch, "Batch stopped after " + (batch.requested - batch.remaining - 1) + "/" + batch.requested + ". " + e.getMessage());
+        }
+        nextCreationTick = server.getTicks() + 5;
     }
 
     private void assignNumbers(Arena arena) {
@@ -255,6 +317,7 @@ final class SelfPlay {
     }
 
     void tick(MinecraftServer server) {
+        processCreation(server);
         for (Arena a : arenas.values()) {
             if (!a.enabled) continue;
             if (a.a == null || a.b == null || a.a.isRemoved() || a.b.isRemoved()) {
@@ -376,26 +439,34 @@ final class SelfPlay {
     }
 
     void stopAll(MinecraftServer server) {
+        cancelCreation();
         for (Arena a : arenas.values()) if (a.enabled) stop(server, a);
         policy.flush(); save();
     }
 
     void change(MinecraftServer server, int id, boolean run) throws IOException {
+        if (id == 0 && !run) cancelCreation();
         if (id == 0) {
             List<String> failures = new ArrayList<>();
             for (Arena a : arenas.values()) {
                 try {
-                    if (run) start(server, a); else if (a.enabled) stop(server, a);
+                    if (run) startReserved(server, a); else if (a.enabled) stop(server, a);
                 } catch (IOException e) { failures.add("#" + a.id + ": " + e.getMessage()); }
             }
             if (!failures.isEmpty()) { save(); throw new IOException(String.join(" | ", failures)); }
         } else {
             Arena a = arenas.get(id);
             if (a == null) throw new IOException("Unknown arena #" + id);
-            if (run) start(server, a); else if (a.enabled) stop(server, a);
+            if (run) startReserved(server, a); else if (a.enabled) stop(server, a);
         }
         if (!run) policy.flush();
         save();
+    }
+
+    private void startReserved(MinecraftServer server, Arena arena) throws IOException {
+        if (!arena.enabled && runningCount() + pendingCount() >= MAX_RUNNING)
+            throw new IOException("Running slots are reserved for queued arenas.");
+        start(server, arena);
     }
 
     void delete(MinecraftServer server, int id) throws IOException {

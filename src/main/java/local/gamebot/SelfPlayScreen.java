@@ -19,10 +19,12 @@ final class SelfPlayScreen extends Screen {
     private final Supplier<SelfPlayHistoryPayload> history;
     private final IntConsumer requestHistory;
     private final TrainingChart chart = new TrainingChart();
-    private boolean progress = true;
+    private final LeaderboardView leaderboard = new LeaderboardView();
+    private int page;
     private int tabLeft, tabRight;
     private double scroll;
-    private static final int CARD = 96;
+    private static final int CARD = 112;
+    private static final int TEAL = 0xFF52C7B8, BLUE = 0xFF849FE8;
 
     SelfPlayScreen(Supplier<SelfPlayStatsPayload> stats, KeyBinding key,
                    Supplier<SelfPlayHistoryPayload> history, IntConsumer requestHistory) {
@@ -39,7 +41,8 @@ final class SelfPlayScreen extends Screen {
     }
 
     @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
-        if (progress) return false;
+        if (page == 0) return false;
+        if (page == 2) { leaderboard.scroll(vertical); return true; }
         scroll -= vertical * 32;
         clamp();
         return true;
@@ -48,10 +51,10 @@ final class SelfPlayScreen extends Screen {
     @Override public boolean mouseClicked(Click click, boolean doubled) {
         int x = (int) click.x(), y = (int) click.y();
         if (click.button() == 0 && y >= 9 && y < 28 && x >= tabLeft && x < tabRight) {
-            progress = x < tabLeft + 64;
+            page = Math.min(2, (x - tabLeft) / 68);
             return true;
         }
-        if (progress && click.button() == 0 && chart.click(click, requestHistory)) return true;
+        if (page == 0 && click.button() == 0 && chart.click(click, requestHistory)) return true;
         return super.mouseClicked(click, doubled);
     }
 
@@ -71,20 +74,25 @@ final class SelfPlayScreen extends Screen {
     private static String points(double n) { return String.format(Locale.ROOT, "%+.2f", n); }
 
     @Override public void render(DrawContext d, int mouseX, int mouseY, float delta) {
-        d.fill(0, 0, width, height, 0xD0111720);
+        d.fill(0, 0, width, height, 0xF0101721);
         int left = Math.max(8, (width - 560) / 2), right = width - left;
         var data = stats.get();
-        text(d, "BotLearn  /  Self-play", left, 12, 0xFF76E1D2);
-        tabRight = right; tabLeft = right - 128;
-        d.fill(tabLeft, 9, tabLeft + 62, 27, progress ? 0xFF28675F : 0xFF303B48);
-        d.fill(tabLeft + 64, 9, tabRight, 27, !progress ? 0xFF28675F : 0xFF303B48);
-        text(d, "Progress", tabLeft + 5, 13, 0xFFDDDDDD);
-        text(d, "Arenas", tabLeft + 69, 13, 0xFFDDDDDD);
+        d.fill(0, 0, width, 3, TEAL);
+        text(d, width < 430 ? "BotLearn" : "BotLearn  /  Self-play", left, 10, 0xFF76E1D2);
+        tabRight = right; tabLeft = right - 204;
+        String[] tabs = {"Progress", "Arenas", "Leaders"};
+        for (int i = 0; i < tabs.length; i++) {
+            int x = tabLeft + i * 68;
+            d.fill(x, 9, x + 65, 27, page == i ? 0xFF28675F : 0xFF26323F);
+            if (page == i) d.fill(x, 25, x + 65, 27, TEAL);
+            text(d, tabs[i], x + 6, 13, page == i ? 0xFF9EF1E2 : 0xFFB7C5D2);
+        }
         int active = data == null ? 0 : (int) data.arenas().stream().filter(SelfPlayStatsPayload.Row::enabled).count();
         text(d, active + " running arenas", left, 27, 0xFFDDDDDD);
         d.fill(left, 42, right, 44, 0xFF52C7B8);
         d.fill(left, height - 31, right, height - 30, 0xFF394550);
-        text(d, (progress ? "All arenas combined" : "Scroll to view arenas") + "  |  " + key.getBoundKeyLocalizedText().getString() + " or Esc to close",
+        text(d, (page == 0 ? "All arenas combined" : page == 1 ? "Scroll to view arenas" : "Scroll to view rankings")
+            + "  |  " + key.getBoundKeyLocalizedText().getString() + " or Esc to close",
             left, height - 22, 0xFFB8C2CC);
         if (data == null) {
             text(d, ClientPlayNetworking.canSend(SelfPlayRequestPayload.ID)
@@ -92,12 +100,16 @@ final class SelfPlayScreen extends Screen {
             text(d, "Install the updated mod on the server and client.", left, 73, 0xFFB8C2CC);
             return;
         }
-        if (progress) {
+        if (page == 0) {
             if (!ClientPlayNetworking.canSend(SelfPlayRequestPayload.ID)) {
                 text(d, "Update the server to view training history.", left, 58, 0xFFE6C47E);
                 return;
             }
             chart.render(d, textRenderer, history.get(), left, right, height, mouseX, mouseY);
+            return;
+        }
+        if (page == 2) {
+            leaderboard.render(d, textRenderer, data, left, right, height);
             return;
         }
         if (!data.running()) {
@@ -116,29 +128,31 @@ final class SelfPlayScreen extends Screen {
     }
 
     private void card(DrawContext d, SelfPlayStatsPayload.Row a, int left, int right, int y) {
-        d.fill(left, y, right, y + CARD - 5, 0xED202A35);
+        d.fill(left, y, right, y + CARD - 5, 0xFF1B2531);
         int status = a.enabled() ? 0xFF52C7B8 : 0xFF77818C;
         d.fill(left, y, left + 3, y + CARD - 5, status);
         String phase = !a.enabled() ? "stopped" : a.resetting() ? "resetting" : "fighting";
-        text(d, "Arena #" + a.id() + "  ·  " + phase + "  ·  " + a.rounds() + " rounds", left + 9, y + 5, status);
-        text(d, a.winsA() + " / " + a.winsB() + " wins  ·  " + a.draws() + " draws", left + 9, y + 18, 0xFFDDDDDD);
-        long total = a.winsA() + a.winsB() + a.draws();
-        int bar = right - left - 18;
-        d.fill(left + 9, y + 30, right - 9, y + 34, 0xFF46515D);
-        if (total > 0) {
-            int wa = (int) (bar * (double) a.winsA() / total);
-            int wb = (int) (bar * (double) a.winsB() / total);
-            d.fill(left + 9, y + 30, left + 9 + wa, y + 34, 0xFF52C7B8);
-            d.fill(right - 9 - wb, y + 30, right - 9, y + 34, 0xFF849FE8);
-        }
-        String[] names = { BotNames.numbered(a.numberA()), BotNames.numbered(a.numberB()) };
-        String first = names[0] + "  |  " + points(a.totalA()) + " carrots  |  last " + points(a.lastA());
-        String second = names[1] + "  |  " + points(a.totalB()) + " carrots  |  last " + points(a.lastB());
-        text(d, textRenderer.trimToWidth(first, bar), left + 9, y + 39, 0xFF79DFD1);
-        text(d, textRenderer.trimToWidth(second, bar), left + 9, y + 51, 0xFF9FB2F1);
-        text(d, "Combo " + a.comboA() + " / " + a.comboB() + "  ·  Best " + a.bestA() + " / " + a.bestB(),
-            left + 9, y + 65, 0xFFE6C47E);
+        text(d, "Arena #" + a.id() + "  ·  " + a.rounds() + " rounds", left + 10, y + 6, 0xFFE8EEF5);
+        text(d, phase, right - 58, y + 6, status);
+        d.fill(left + 10, y + 21, right - 10, y + 22, 0xFF354454);
+        int half = (right - left - 26) / 2;
+        botPanel(d, left + 10, y + 27, half - 5, BotNames.numbered(a.numberA()),
+            a.totalA(), a.lastA(), a.winsA(), a.winsB(), a.draws(), a.comboA(), a.bestA(), TEAL);
+        botPanel(d, left + 15 + half, y + 27, half - 5, BotNames.numbered(a.numberB()),
+            a.totalB(), a.lastB(), a.winsB(), a.winsA(), a.draws(), a.comboB(), a.bestB(), BLUE);
         String location = a.dimension() + "  (" + a.x() + ", " + a.y() + ", " + a.z() + ")";
-        text(d, textRenderer.trimToWidth(location, bar), left + 9, y + 77, 0xFF9BA8B4);
+        text(d, textRenderer.trimToWidth(location, right - left - 20), left + 10, y + 94, 0xFF9BA8B4);
+    }
+
+    private void botPanel(DrawContext d, int x, int y, int w, String name, double total, double last,
+                          long wins, long losses, long draws, int combo, int best, int color) {
+        text(d, textRenderer.trimToWidth(name, w), x, y, color);
+        text(d, textRenderer.trimToWidth(points(total) + " carrots", w), x, y + 13, 0xFFE2E9F0);
+        text(d, textRenderer.trimToWidth(wins + "W  " + losses + "L  " + draws + "D  ·  " + points(last) + " last", w),
+            x, y + 26, 0xFFA8B6C5);
+        d.fill(x, y + 39, x + w, y + 42, 0xFF354454);
+        long games = wins + losses + draws;
+        if (games > 0) d.fill(x, y + 39, x + (int) (w * (double) wins / games), y + 42, color);
+        text(d, "Combo " + combo + "  ·  Best " + best, x, y + 46, 0xFFE6C47E);
     }
 }

@@ -6,6 +6,7 @@ import java.util.Random;
 public final class TabularAgentTest {
     public static void main(String[] args) throws Exception {
         TrainingHistoryTest.run();
+        BotLeaderboardTest.run();
         var combo = new ComboMeter();
         if (combo.dealt(10) != 0 || combo.dealt(20) != 1 || combo.dealt(30) != 2 || combo.best() != 3)
             throw new AssertionError("Combo rewards");

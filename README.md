@@ -2,19 +2,21 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.11.0 mod JAR](dist/minecraft-game-bot-1.11.0.jar) can be installed directly.
+The included [1.12.0 mod JAR](dist/minecraft-game-bot-1.12.0.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.11.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.12.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
 
 Enable cheats in your world or use an operator account on a dedicated server. NPC mode requires only your own Minecraft account.
 
 ## Automatic bot versus bot training
 
 Stand in an open area with PvP enabled and run `/botlearn create 1v1`. This builds a 13 × 13 stone platform with glass walls about seven blocks above you, spawns two diamond-equipped bots, and starts repeating fights. Run the command again for another arena. The mod searches nearby clear space and refuses to build where blocks already occupy the platform volume. Move to a more open area if it cannot find space.
+
+Use `/botlearn create 1v1 10` to queue ten arenas around your current position. Creation is spread across ticks. The command accepts 1–32 arenas, subject to available running slots and clear space. `/botlearn selfplay cancel` cancels pending creations. Stopping all self-play also cancels the queue. Pending creations are not saved across restarts.
 
 | Command | Behavior |
 | --- | --- |
@@ -33,6 +35,8 @@ Press **O** in the world or run `/gamebot stats` to open the statistics screen. 
 The **Progress** tab graphs combined self-play carrots, choices, or aim accuracy over 1 hour, 8 hours, 24 hours, or 7 days. Carrots and choices are cumulative within the selected range. Aim accuracy is the fraction of visible-target samples with the crosshair on the target. The Aim summary also shows mean angular error. Hover over the chart to inspect a point. The **Arenas** tab shows individual results. History starts when this version runs and is saved in `gamebot-training-history.tsv` in the world folder. Minute buckets are retained for seven days. Existing older results cannot be reconstructed into a time series.
 
 During exploration, 35% of eligible exploratory choices sample legal look actions that turn toward the observed target. The learner still chooses the action, and ordinary exploration remains available. Aim improvement and keeping the crosshair on the target now earn stronger rewards. Existing policy values remain in use.
+
+The **Leaders** tab ranks bots from registered arenas by win rate after five completed rounds. Draws count as rounds. Ties use wins, then total carrots, then name. Bots with fewer rounds appear as provisional. The podium and scrollable list include stopped arenas. All bots share the same learned policy, so rankings describe match results for each arena position.
 
 Self-play bots default to `larrythegreate1`, `larrythegreate2`, and so on. Removing an arena frees its numbers for reuse. Minecraft limits profile names to 16 characters, so the prefix is shortened when the numeric suffix exceeds two digits. New human-duel NPCs default to `larrythegreate0`; existing configured names stay unchanged.
 

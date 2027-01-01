@@ -196,9 +196,15 @@ public final class GameBotArena implements ModInitializer {
                 .then(literal("help").executes(c -> help(c.getSource())))
                 .then(literal("status").executes(c -> status(c.getSource())))
                 .then(literal("create")
-                    .then(literal("1v1").executes(c -> createSelfPlay(c.getSource()))))
+                    .then(literal("1v1").executes(c -> createSelfPlay(c.getSource()))
+                        .then(argument("count", IntegerArgumentType.integer(1, 32)).executes(c ->
+                            queueSelfPlay(c.getSource(), IntegerArgumentType.getInteger(c, "count"))))))
                 .then(literal("selfplay")
                     .then(literal("list").executes(c -> selfList(c.getSource(), 0)))
+                    .then(literal("cancel").executes(c -> {
+                        if (selfPlay == null) return error(c.getSource(), "Self-play is not ready.");
+                        tell(c.getSource(), "Cancelled " + selfPlay.cancelCreation() + " queued arenas."); return 1;
+                    }))
                     .then(literal("stats").then(argument("id", IntegerArgumentType.integer(1)).executes(c ->
                         selfList(c.getSource(), IntegerArgumentType.getInteger(c, "id")))))
                     .then(literal("tp").then(argument("id", IntegerArgumentType.integer(1)).executes(c ->
@@ -304,7 +310,7 @@ public final class GameBotArena implements ModInitializer {
     private void tell(ServerCommandSource s, String msg) { s.sendFeedback(() -> Text.literal("[BotLearn] " + msg), false); }
     private int error(ServerCommandSource s, String msg) { s.sendError(Text.literal("[BotLearn] " + msg)); return 0; }
     private int help(ServerCommandSource s) {
-        tell(s, "create 1v1 | selfplay list | selfplay stats <id>");
+        tell(s, "create 1v1 [1-32] | selfplay list | selfplay stats <id> | selfplay cancel");
         tell(s, "selfplay start/stop <id|all> | selfplay remove/tp <id>");
         tell(s, "spawn | despawn | mode npc (NPC arena)");
         tell(s, "Use /gamebot control or /gamebot duel <player> for local player control.");
@@ -565,9 +571,18 @@ public final class GameBotArena implements ModInitializer {
             return 1;
         } catch (IOException e) { return error(s, e.getMessage()); }
     }
+    private int queueSelfPlay(ServerCommandSource s, int count) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if (selfPlay == null) return error(s, "Self-play is not ready.");
+        try {
+            selfPlay.queueCreate(s.getServer(), s.getPlayerOrThrow(), count);
+            tell(s, "Queued " + count + " arenas near your current position. Use /botlearn selfplay cancel to cancel pending creation.");
+            return 1;
+        } catch (IOException e) { return error(s, e.getMessage()); }
+    }
     private int selfList(ServerCommandSource s, int id) {
         if (selfPlay == null) return error(s, "Self-play is not ready.");
         var lines = selfPlay.summaries(id);
+        if (id == 0 && selfPlay.pendingCount() > 0) tell(s, "Queued arenas: " + selfPlay.pendingCount());
         if (lines.isEmpty()) return error(s, id == 0 ? "No self-play arenas." : "Unknown arena #" + id);
         for (String line : lines) tell(s, line);
         return 1;

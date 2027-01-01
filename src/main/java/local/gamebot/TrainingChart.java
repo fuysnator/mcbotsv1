@@ -26,7 +26,8 @@ final class TrainingChart {
         d.drawTextWithShadow(f, s, x, y, color);
     }
     private void button(DrawContext d, TextRenderer f, String s, int x, int y, int w, boolean selected) {
-        d.fill(x, y, x + w, y + 17, selected ? 0xFF28675F : 0xFF303B48);
+        d.fill(x, y, x + w, y + 17, selected ? 0xFF28675F : 0xFF26323F);
+        if (selected) d.fill(x, y + 15, x + w, y + 17, ACCENT);
         label(d, f, s, x + 5, y + 4, selected ? 0xFF8BF0DF : 0xFFCBD4DD);
     }
     private int buttonWidth() { return Math.max(32, Math.min(65, (right - left - 12) / 4)); }
@@ -84,6 +85,7 @@ final class TrainingChart {
         };
         label(d, f, summary, l, 99, ACCENT);
         int x0 = l + 49, x1 = r - 8, y0 = 119, y1 = Math.max(y0 + 20, height - 66);
+        d.fill(x0, y0, x1, y1 + 1, 0xFF1B2531);
         for (int i = 0; i <= 4; i++) {
             int y = y1 - (y1 - y0) * i / 4;
             d.fill(x0, y, x1, y + 1, 0xFF394550);
