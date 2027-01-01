@@ -263,6 +263,7 @@ public final class NpcBrain {
         if (block.getType() != HitResult.Type.MISS && eye.distanceTo(block.getPos()) < distance) return false;
         float charge = bot.getAttackCooldownProgress(0.5F);
         boolean crit = charge > 0.9F && critical(bot);
+        double aimError = DuelSight.optimalError(bot, target);
         float before = target.getHealth() + target.getAbsorptionAmount();
         bot.attack(target);
         bot.resetTicksSinceLastAttack();
@@ -272,7 +273,8 @@ public final class NpcBrain {
             hitsTotal++;
             skills.hit(charge);
             hitReward += 1 + Math.min(8, before - after) * 0.35
-                + CombatRewards.bonus(distance, charge, crit) + combo.dealt(bot.getEntityWorld().getTime());
+                + CombatRewards.bonus(distance, charge, crit) + CombatRewards.precisionBonus(aimError)
+                + combo.dealt(bot.getEntityWorld().getTime());
             cycle.hit();
             return true;
         }

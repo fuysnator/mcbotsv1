@@ -46,7 +46,7 @@ public final class GameBotClient implements ClientModInitializer {
                                float targetHealth, float health, double x, double z,
                                double combatRange, float charge, int bearing, DuelAim.Sample aim) {}
     private record HitSample(LivingEntity target, float health, double distance, float charge,
-                             boolean critical, long tick) {}
+                             boolean critical, double aimError, long tick) {}
 
     private static final int STEP_TICKS = DuelTiming.STEP_TICKS;
     private TabularAgent agent = new TabularAgent(new Random());
@@ -158,7 +158,8 @@ public final class GameBotClient implements ClientModInitializer {
                     float charge = player.getAttackCooldownProgress(0.5F);
                     boolean critical = charge > 0.9F && criticalMovement(player);
                     pendingHits.addLast(new HitSample(target, target.getHealth(),
-                        player.getEyePos().distanceTo(ray.getPos()), charge, critical, combatTick));
+                        player.getEyePos().distanceTo(ray.getPos()), charge, critical,
+                        DuelSight.optimalError(player, target), combatTick));
                     while (pendingHits.size() > 8) pendingHits.removeFirst();
                 }
             }
@@ -771,7 +772,8 @@ public final class GameBotClient implements ClientModInitializer {
         pendingHits.removeIf(hit -> combatTick - hit.tick() > 20);
         for (HitSample hit : pendingHits) {
             if (hit.target().getHealth() < hit.health()) {
-                hitBonuses += 1.08 + CombatRewards.bonus(hit.distance(), hit.charge(), hit.critical());
+                hitBonuses += 1.08 + CombatRewards.bonus(hit.distance(), hit.charge(), hit.critical())
+                    + CombatRewards.precisionBonus(hit.aimError());
                 swordCycle.hit();
                 pendingHits.clear();
                 return;

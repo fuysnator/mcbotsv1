@@ -17,9 +17,14 @@ public final class DuelSight {
     public static DuelAim.Sample sample(PlayerEntity player, LivingEntity target, double leadX, double leadZ) {
         var eye = player.getEyePos();
         var box = target.getBoundingBox().expand(target.getTargetingMargin());
-        var center = box.getCenter().add(leadX, 0, leadZ).subtract(eye);
-        float yaw = MathHelper.wrapDegrees((float) Math.toDegrees(Math.atan2(center.z, center.x)) - 90 - player.getYaw());
-        float pitch = (float) -Math.toDegrees(Math.atan2(center.y, Math.hypot(center.x, center.z))) - player.getPitch();
+        // Optimal Aim uses the point on the hitbox closest to the observer's eye.
+        // Use the physical box for scoring, and a projected box for look guidance.
+        var physical = target.getBoundingBox();
+        var projected = closest(eye, physical.offset(leadX, 0, leadZ)).subtract(eye);
+        float yaw = MathHelper.wrapDegrees((float) Math.toDegrees(Math.atan2(projected.z, projected.x)) - 90 - player.getYaw());
+        float pitch = (float) -Math.toDegrees(Math.atan2(projected.y, Math.hypot(projected.x, projected.z))) - player.getPitch();
+        if (projected.lengthSquared() < 1e-12) { yaw = 0; pitch = 0; }
+        double error = optimalError(player, target);
         var end = eye.add(player.getRotationVec(1).multiply(24));
         var hit = box.raycast(eye, end);
         boolean aimed = box.contains(eye);
@@ -28,6 +33,20 @@ public final class DuelSight {
                 RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.NONE, player));
             aimed = block.getType() == HitResult.Type.MISS || eye.distanceTo(block.getPos()) >= eye.distanceTo(hit.get());
         }
-        return new DuelAim.Sample(yaw, pitch, aimed);
+        return new DuelAim.Sample(yaw, pitch, aimed, error);
+    }
+
+    public static double optimalError(PlayerEntity player, LivingEntity target) {
+        var eye = player.getEyePos();
+        var toward = closest(eye, target.getBoundingBox()).subtract(eye);
+        if (toward.lengthSquared() < 1e-12) return 0;
+        double dot = player.getRotationVec(1).dotProduct(toward.normalize());
+        return Math.toDegrees(Math.acos(MathHelper.clamp(dot, -1, 1)));
+    }
+
+    private static net.minecraft.util.math.Vec3d closest(net.minecraft.util.math.Vec3d eye,
+                                                        net.minecraft.util.math.Box box) {
+        return new net.minecraft.util.math.Vec3d(MathHelper.clamp(eye.x, box.minX, box.maxX),
+            MathHelper.clamp(eye.y, box.minY, box.maxY), MathHelper.clamp(eye.z, box.minZ, box.maxZ));
     }
 }

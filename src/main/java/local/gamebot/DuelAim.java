@@ -2,7 +2,11 @@ package local.gamebot;
 
 /** Small optional corrections alongside the learner's own look actions. */
 public final class DuelAim {
-    public record Sample(float yawError, float pitchError, boolean aimed) {}
+    public record Sample(float yawError, float pitchError, boolean aimed, double optimalError) {
+        public Sample(float yawError, float pitchError, boolean aimed) {
+            this(yawError, pitchError, aimed, Math.hypot(yawError, pitchError));
+        }
+    }
 
     private DuelAim() {}
 
@@ -44,13 +48,15 @@ public final class DuelAim {
 
     public static double improvement(Sample previous, Sample current, MouseQuantizer.WholeStep step, int assistPercent) {
         if (previous == null || current == null) return 0;
-        double before = Math.hypot(previous.yawError(), previous.pitchError());
-        double after = Math.hypot(current.yawError(), current.pitchError());
+        double before = previous.optimalError();
+        double after = current.optimalError();
         double assistGain = 0;
         if (step != null && assistPercent > 0) {
             double yaw = assistUnits(previous.yawError(), step, assistPercent) * step.degrees();
             double pitch = assistUnits(previous.pitchError(), step, assistPercent) * step.degrees();
-            assistGain = Math.max(0, before - Math.hypot(previous.yawError() - yaw, previous.pitchError() - pitch));
+            double angularBefore = Math.hypot(previous.yawError(), previous.pitchError());
+            double angularAfter = Math.hypot(previous.yawError() - yaw, previous.pitchError() - pitch);
+            assistGain = Math.max(0, angularBefore - angularAfter);
         }
         return Math.max(-12, Math.min(12, before - after - assistGain)) * 0.05;
     }

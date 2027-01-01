@@ -139,6 +139,13 @@ public final class TabularAgentTest {
         if (DuelAim.improvement(new DuelAim.Sample(20, 0, false), new DuelAim.Sample(5, 0, true)) <= 0
             || DuelAim.improvement(new DuelAim.Sample(5, 0, true), new DuelAim.Sample(20, 0, false)) >= 0)
             throw new AssertionError("Aim improvement reward");
+        if (CombatRewards.precisionBonus(0) != 1 || CombatRewards.precisionBonus(8) != 0
+            || CombatRewards.precisionBonus(4) <= 0 || CombatRewards.precisionBonus(Double.NaN) != 0)
+            throw new AssertionError("Optimal aim precision bonus");
+        var offPoint = new DuelAim.Sample(2, 0, true, 6);
+        var onPoint = new DuelAim.Sample(2, 0, true, 1);
+        if (DuelAim.improvement(offPoint, onPoint) <= 0 || DuelAim.improvement(onPoint, onPoint) != 0)
+            throw new AssertionError("Optimal point shaping");
         if (DuelAim.improvement(new DuelAim.Sample(30, 0, false), new DuelAim.Sample(27, 0, false), whole, 10) > 0.00001)
             throw new AssertionError("Assistance alone earned aim improvement reward");
         boolean[] aiming = pursuit.options(3, 5, SwordCycle.Phase.SEEK, false);
