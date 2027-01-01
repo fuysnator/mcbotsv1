@@ -117,6 +117,7 @@ public final class GameBotArena implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(ProfilePayload.ID, ProfilePayload.CODEC);
         PayloadTypeRegistry.playS2C().register(ProfileChunk.ID, ProfileChunk.CODEC);
         PayloadTypeRegistry.playC2S().register(ProfileRequest.ID, ProfileRequest.CODEC);
+        PayloadTypeRegistry.playC2S().register(PolicySyncRequest.ID, PolicySyncRequest.CODEC);
         PayloadTypeRegistry.playC2S().register(SelfPlayRequestPayload.ID, SelfPlayRequestPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(SelfPlayRequestPayload.ID, (payload, context) -> {
             if (selfPlay != null) selfPlay.requestStats(context.player(), payload.hours());
@@ -125,6 +126,19 @@ public final class GameBotArena implements ModInitializer {
             var player = context.player();
             if (CommandManager.requirePermissionLevel(CommandManager.GAMEMASTERS_CHECK).test(player.getCommandSource()))
                 handleProfileRequest(player, payload);
+        });
+        ServerPlayNetworking.registerGlobalReceiver(PolicySyncRequest.ID, (payload, context) -> {
+            var player = context.player();
+            if (!ServerPlayNetworking.canSend(player, ProfileChunk.ID)) return;
+            try {
+                if (profiles == null || npcBrain == null) throw new IOException("Profiles unavailable.");
+                ProfileChunk chunk = profileExports.next(player.getUuid(), profiles.active(), payload.offset(), profiles, npcBrain, profileSettings());
+                ServerPlayNetworking.send(player, new ProfileChunk("active", chunk.offset(), chunk.total(), chunk.bytes(), ""));
+            } catch (IOException | IllegalArgumentException e) {
+                profileExports.close(player.getUuid());
+                System.err.println("[BotLearn] Policy sync failed: " + e);
+                ServerPlayNetworking.send(player, new ProfileChunk("active", 0, 0, new byte[0], "Could not sync the active BotLearn policy."));
+            }
         });
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             config = server.getSavePath(WorldSavePath.ROOT).resolve("gamebot-arena.properties");

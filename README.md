@@ -2,13 +2,15 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.29.4 mod JAR](dist/minecraft-game-bot-1.29.4.jar) can be installed directly.
+The included [1.29.5 mod JAR](dist/minecraft-game-bot-1.29.5.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.29.4.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.29.5.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below also work with the local policy when BotLearn is unavailable.
+
+When matching versions are installed on both sides, `/gamebot duel <player>`, `/gamebot control` and the nearest-duel key load the active BotLearn policy automatically before starting. The client uses a snapshot of the server's latest learned values and shared settings. Client use does not modify the server's learning or the saved local profiles. Restart GameBot to fetch a newer snapshot. `/gamebot status` shows which policy is in use. If the server lacks sync support, GameBot announces that it is using the local policy. Connected modded clients can request the active policy from the server.
 
 During a distant approach, the bot now turns toward the target before moving forward. Sideways-only movement is excluded during this phase, and remaining at a distant range incurs a small training cost.
 

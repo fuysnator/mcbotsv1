@@ -48,6 +48,8 @@ public final class GameBotClient implements ClientModInitializer {
                                double combatRange, float charge, int bearing, DuelAim.Sample aim, boolean sprinting) {}
     private record HitSample(LivingEntity target, float health, double distance, float charge,
                              boolean critical, boolean sprinting, double aimError, long tick) {}
+    private record PendingPolicy(Mode mode, String name) {}
+    private record LocalPolicy(TabularAgent agent, boolean training, boolean canSave, int aimAssist, int smoothing) {}
 
     private static final int STEP_TICKS = DuelTiming.STEP_TICKS;
     private static final double NEAREST_DUEL_RANGE = 64.0;
@@ -63,6 +65,8 @@ public final class GameBotClient implements ClientModInitializer {
     private Path model = FabricLoader.getInstance().getConfigDir().resolve("gamebot-q.tsv");
     private LearningProfiles profiles;
     private final ProfileDownload profileDownload = new ProfileDownload();
+    private PendingPolicy pendingPolicy;
+    private LocalPolicy localPolicy;
     private final Path learningConfig = FabricLoader.getInstance().getConfigDir().resolve("gamebot-training.properties");
     private Mode mode = Mode.OFF;
     private boolean training = true;
@@ -91,6 +95,7 @@ public final class GameBotClient implements ClientModInitializer {
     private long combatTick;
     private final ArrayDeque<HitSample> pendingHits = new ArrayDeque<>();
     private final SwordCycle swordCycle = new SwordCycle();
+    private final ComboMeter combo = new ComboMeter();
     private final ClickDiscipline clicks = new ClickDiscipline();
     private final DuelPolicy duelPolicy = new DuelPolicy();
     private String previousState;
@@ -161,9 +166,10 @@ public final class GameBotClient implements ClientModInitializer {
         HudElementRegistry.addLast(Identifier.of("gamebot", "decisions"), (draw, tickCounter) -> hud.render(draw));
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hit) -> {
             MinecraftClient client = MinecraftClient.getInstance();
-            if (mode == Mode.DUEL && player == client.player && hand == Hand.MAIN_HAND
+            if (usesDuelPolicy() && player == client.player && hand == Hand.MAIN_HAND
                 && player.getMainHandStack().isIn(ItemTags.SWORDS)
-                && entity instanceof LivingEntity target && target.getName().getString().equalsIgnoreCase(playerName)) {
+                && entity instanceof LivingEntity target && (mode == Mode.CONTROL ? target instanceof HostileEntity
+                    : target.getName().getString().equalsIgnoreCase(playerName))) {
                 EntityHitResult ray = hit != null ? hit :
                     client.crosshairTarget instanceof EntityHitResult crosshair ? crosshair : null;
                 if (ray != null && ray.getEntity() == entity) {
@@ -192,8 +198,8 @@ public final class GameBotClient implements ClientModInitializer {
                 .then(literal("status").executes(context -> {
                     MinecraftClient client = MinecraftClient.getInstance();
                     say(client, String.format(java.util.Locale.ROOT,
-                        "Mode %s | learning %s | steps %d | states %d | epsilon %.2f | replay %d | aim assist %d%% | updates %d | last reward %.2f",
-                        mode, training ? "on" : "off", agent.decisions(), agent.states(), agent.epsilon(), agent.replayUpdates(), aimAssist, agent.updates(), lastReward));
+                        "Mode %s | policy %s | learning %s | steps %d | states %d | epsilon %.2f | replay %d | aim assist %d%% | updates %d | last reward %.2f",
+                        mode, localPolicy == null ? "local" : "BotLearn", training ? "on" : "off", agent.decisions(), agent.states(), agent.epsilon(), agent.replayUpdates(), aimAssist, agent.updates(), lastReward));
                     return 1;
                 }))
                 .then(literal("learn").then(literal("on").executes(context -> {
@@ -260,11 +266,36 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private void startLocal(MinecraftClient client, Mode next, String name) {
+        if ((next == Mode.DUEL || next == Mode.CONTROL) && ClientPlayNetworking.canSend(PolicySyncRequest.ID)) {
+            if (client.player == null || client.world == null) return;
+            if (profileDownload.name() != null && pendingPolicy == null) {
+                say(client, "Finish the profile import before starting GameBot."); return;
+            }
+            stop(client, false);
+            try {
+                profileDownload.start("active");
+                pendingPolicy = new PendingPolicy(next, name);
+                ClientPlayNetworking.send(new PolicySyncRequest(0));
+                say(client, "Loading the active BotLearn policy...");
+            } catch (IOException e) {
+                profileDownload.close(); pendingPolicy = null;
+                say(client, "Could not load the BotLearn policy.");
+            }
+            return;
+        }
+        if ((next == Mode.DUEL || next == Mode.CONTROL) && client.world != null)
+            say(client, "BotLearn sync unavailable. Using the local GameBot policy.");
+        beginLocal(client, next, name);
+    }
+
+    private boolean beginLocal(MinecraftClient client, Mode next, String name) {
         if (start(client, next, name)) {
             localControl = true;
             hud.clear();
             hud.enable(localHud);
+            return true;
         }
+        return false;
     }
 
     private void startNearestDuel(MinecraftClient client) {
@@ -305,6 +336,7 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private int learningSettings(int replay, int explore) {
+        if (localPolicy != null || pendingPolicy != null) stop(MinecraftClient.getInstance(), false);
         agent.setReplayUpdates(replay);
         agent.setExplorationPercent(explore);
         if (profiles != null) {
@@ -360,7 +392,12 @@ public final class GameBotClient implements ClientModInitializer {
         if (profileDownload.name() == null) return;
         try {
             if (!profileDownload.accept(chunk)) {
-                ClientPlayNetworking.send(ProfileRequest.export(profileDownload.name(), profileDownload.received()));
+                if (pendingPolicy != null) ClientPlayNetworking.send(new PolicySyncRequest(profileDownload.received()));
+                else ClientPlayNetworking.send(ProfileRequest.export(profileDownload.name(), profileDownload.received()));
+                return;
+            }
+            if (pendingPolicy != null) {
+                finishPolicySync(client);
                 return;
             }
             String imported = profiles.importArchive(profileDownload.name(), profileDownload.file());
@@ -373,8 +410,33 @@ public final class GameBotClient implements ClientModInitializer {
             } else profileNotice(client, "Imported as " + imported + ". Select it in /gamebot profiles.");
         } catch (IOException | IllegalArgumentException e) {
             profileDownload.close();
+            pendingPolicy = null;
             System.err.println("[Game Bot] Profile import failed: " + e);
             profileNotice(client, "Profile import failed: " + (e.getMessage() == null ? "check the log" : e.getMessage()));
+        }
+    }
+
+    private void finishPolicySync(MinecraftClient client) throws IOException {
+        PendingPolicy pending = pendingPolicy;
+        Path work = Files.createTempDirectory("gamebot-policy-");
+        Path model = work.resolve("model.tsv");
+        try {
+            Properties settings = ProfileArchive.read(profileDownload.file(), model);
+            var replacement = new TabularAgent(new Random());
+            replacement.load(model);
+            pendingPolicy = null;
+            profileDownload.close();
+            if (!beginLocal(client, pending.mode(), pending.name())) return;
+            localPolicy = new LocalPolicy(agent, training, canSave, aimAssist, smoother.percent());
+            agent = replacement;
+            applyLocalProfileSettings(settings);
+            training = false;
+            canSave = false;
+            say(client, "Using the active BotLearn policy. F8 stops GameBot.");
+        } finally {
+            Files.deleteIfExists(NeuralValue.sidecar(model));
+            Files.deleteIfExists(model);
+            Files.deleteIfExists(work);
         }
     }
 
@@ -400,6 +462,7 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private void handleLocalProfile(ProfileRequest request) {
+        if (localPolicy != null || pendingPolicy != null) stop(MinecraftClient.getInstance(), false);
         String message = "";
         try {
             if (request.action().equals("create") || request.action().equals("select")) {
@@ -441,6 +504,7 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private int setAimAssist(int percent) {
+        if (localPolicy != null || pendingPolicy != null) stop(MinecraftClient.getInstance(), false);
         if (aimAssist != percent) {
             aimAssist = percent;
             aimCorrection.reset();
@@ -453,6 +517,7 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private int setSmoothing(int percent) {
+        if (localPolicy != null || pendingPolicy != null) stop(MinecraftClient.getInstance(), false);
         smoother.setPercent(percent);
         agent.clearReplay();
         previous = null;
@@ -502,6 +567,7 @@ public final class GameBotClient implements ClientModInitializer {
         hitBonuses = 0;
         pendingHits.clear();
         swordCycle.reset();
+        combo.reset();
         clicks.reset();
         duelPolicy.reset();
         say(client, "Mode: " + mode + ". F8 stops.");
@@ -526,6 +592,7 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private void stop(MinecraftClient client, boolean announce) {
+        if (pendingPolicy != null) { pendingPolicy = null; profileDownload.close(); }
         smoother.reset();
         aimCorrection.reset();
         aimAnchor.reset();
@@ -545,6 +612,11 @@ public final class GameBotClient implements ClientModInitializer {
         clicks.reset();
         release(client);
         save();
+        if (localPolicy != null) {
+            agent = localPolicy.agent(); training = localPolicy.training(); canSave = localPolicy.canSave();
+            aimAssist = localPolicy.aimAssist(); smoother.setPercent(localPolicy.smoothing());
+            localPolicy = null;
+        }
         if (announce) say(client, "Stopped.");
     }
 
@@ -583,10 +655,13 @@ public final class GameBotClient implements ClientModInitializer {
 
     private void tick(MinecraftClient client) {
         if (profileDownload.expired()) {
-            profileDownload.close(); profileNotice(client, "Profile import timed out. Try again with matching mod versions.");
+            boolean syncing = pendingPolicy != null;
+            pendingPolicy = null; profileDownload.close();
+            profileNotice(client, (syncing ? "BotLearn sync" : "Profile import") + " timed out. Try again with matching mod versions.");
         }
         if (openProfilesRequested && client.world != null && client.currentScreen == null) {
             openProfilesRequested = false;
+            if (localPolicy != null || pendingPolicy != null) stop(client, false);
             if (profiles != null) try { client.setScreen(new ProfileScreen(localSnapshot(""), this::handleLocalProfile)); }
             catch (IOException e) { say(client, "Could not open local profiles."); }
             else say(client, "Local profiles are unavailable. Check the log.");
@@ -649,7 +724,7 @@ public final class GameBotClient implements ClientModInitializer {
                 say(client, "Destination reached.");
                 return;
             }
-            DuelDecisions.Masks masks = mode == Mode.DUEL ? duelMasks(current) : null;
+            DuelDecisions.Masks masks = usesDuelPolicy() ? duelMasks(current) : null;
             String base = stateKey(current);
             if (masks != null) {
                 previousHeadState = DuelDecisions.headKey(base);
@@ -684,7 +759,7 @@ public final class GameBotClient implements ClientModInitializer {
             mouseY = controls.pitch() * mouseInvert;
             if (appliedAction.attack() && !client.options.attackKey.isUnbound()) {
                 KeyBinding.onKeyPressed(InputUtil.fromTranslationKey(client.options.attackKey.getBoundKeyTranslationKey()));
-                if (mode == Mode.DUEL)
+                if (usesDuelPolicy())
                     hitBonuses -= clicks.penalty(client.world.getTime(), client.player.getAttackCooldownProgress(0.5F));
                 ticksSinceAttack = 0;
             }
@@ -742,9 +817,9 @@ public final class GameBotClient implements ClientModInitializer {
                 distance = candidate;
             }
         }
-        if (mode == Mode.DUEL && target != null) memory.observe(target.getUuid(), client.world.getTime(), target.getX(), target.getZ());
+        if (usesDuelPolicy() && target != null) memory.observe(target.getUuid(), client.world.getTime(), target.getX(), target.getZ());
         else { memory.reset(); aimAnchor.reset(); }
-        DuelAim.Sample aim = mode == Mode.DUEL && target != null
+        DuelAim.Sample aim = usesDuelPolicy() && target != null
             ? DuelSight.sample(player, target, memory.leadX(), memory.leadZ(),
                 aimAnchor.sample(target.getUuid(), client.world.getTime(), !target.isOnGround())) : null;
         double dx = 0, dz = 0, dy = 0;
@@ -764,7 +839,7 @@ public final class GameBotClient implements ClientModInitializer {
         if (hasGoal) {
             float desiredYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90);
             float relative = MathHelper.wrapDegrees(desiredYaw - player.getYaw());
-            if (mode == Mode.DUEL) {
+            if (usesDuelPolicy()) {
                 bearing = relative < -60 ? 0 : relative < -30 ? 1 : relative < -8 ? 2 :
                     relative <= 8 ? 3 : relative <= 30 ? 4 : relative <= 60 ? 5 : 6;
             } else bearing = Math.floorMod(Math.round(relative / 45f), 8);
@@ -778,7 +853,7 @@ public final class GameBotClient implements ClientModInitializer {
         int healthBand = player.getHealth() > 14 ? 2 : player.getHealth() > 7 ? 1 : 0;
         double combatRange = Double.POSITIVE_INFINITY;
         float charge = player.getAttackCooldownProgress(0.5F);
-        if (mode == Mode.DUEL && target != null) {
+        if (usesDuelPolicy() && target != null) {
             var box = target.getBoundingBox().expand(target.getTargetingMargin());
             var eye = player.getEyePos();
             double bx = MathHelper.clamp(eye.x, box.minX, box.maxX);
@@ -786,11 +861,11 @@ public final class GameBotClient implements ClientModInitializer {
             double bz = MathHelper.clamp(eye.z, box.minZ, box.maxZ);
             combatRange = eye.distanceTo(new net.minecraft.util.math.Vec3d(bx, by, bz));
         }
-        if (mode == Mode.DUEL) range = combatRange < 2.5 ? 0 : combatRange < 2.9 ? 1 :
+        if (usesDuelPolicy()) range = combatRange < 2.5 ? 0 : combatRange < 2.9 ? 1 :
             combatRange <= 3.05 ? 2 : combatRange <= 4.5 ? 3 : Double.isFinite(combatRange) ? 4 : 5;
-        String state = mode + "," + bearing + "," + vertical + "," + range + ","
+        String state = (usesDuelPolicy() ? "DUEL" : mode.toString()) + "," + bearing + "," + vertical + "," + range + ","
             + (block ? 1 : 0) + "," + (player.isOnGround() ? 1 : 0) + "," + healthBand;
-        if (mode == Mode.DUEL) {
+        if (usesDuelPolicy()) {
             int chargeBand = charge < 0.5F ? 0 : charge <= 0.9F ? 1 : charge < 0.99F ? 2 : 3;
             int air = player.isOnGround() ? 0 : criticalMovement(player) ? 3 : player.getVelocity().y > 0 ? 1 : 2;
             state += "," + chargeBand + "," + air + ",AIM," + (aim != null && aim.aimed() ? 1 : 0)
@@ -804,8 +879,8 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private String stateKey(Observation observation) {
-        return mode == Mode.DUEL ? observation.state + "," + swordCycle.phase().ordinal() + "," + swordCycle.lingerBand()
-            + ",P4," + duelPolicy.searchDirection() + "," + DuelPolicy.rangeBand(observation.combatRange) + ",M," + memory.bands()
+        return usesDuelPolicy() ? DuelDecisions.policyKey(observation.state, swordCycle.phase(), swordCycle.lingerBand(),
+            duelPolicy.searchDirection(), observation.combatRange, combo.state(combatTick), memory.bands(), 0)
             : observation.state;
     }
 
@@ -813,6 +888,8 @@ public final class GameBotClient implements ClientModInitializer {
         boolean[] legal = duelPolicy.options(o.bearing, o.combatRange, swordCycle.phase(), o.aim != null && o.aim.aimed());
         return DuelDecisions.stabilize(DuelDecisions.split(legal, Double.isFinite(o.combatRange) && o.bearing != 9), o.aim);
     }
+
+    private boolean usesDuelPolicy() { return mode == Mode.DUEL || (mode == Mode.CONTROL && localPolicy != null); }
 
     private static boolean criticalMovement(net.minecraft.entity.player.PlayerEntity player) {
         return player.fallDistance > 0 && !player.isOnGround() && !player.isClimbing()
@@ -826,7 +903,8 @@ public final class GameBotClient implements ClientModInitializer {
         double reward = -0.01 * STEP_TICKS / 4.0 + bonus + hitBonuses;
         hitBonuses = 0;
         reward -= Math.max(0, previous.health - current.health) * 1.2;
-        if (mode != Mode.DUEL) {
+        if (usesDuelPolicy() && current.health < previous.health) reward += combo.taken(combatTick);
+        if (!usesDuelPolicy()) {
             double travel = Math.hypot(current.x - previous.x, current.z - previous.z);
             reward += Math.min(travel, 0.5) * 0.03;
             int cellX = (int) Math.floor(current.x / 2);
@@ -835,7 +913,7 @@ public final class GameBotClient implements ClientModInitializer {
             if (visited.add(cell)) reward += 0.12;
         }
         boolean sameTarget = previous.target != null && previous.target == current.target;
-        if (mode != Mode.DUEL && (sameTarget || mode == Mode.GO) && Double.isFinite(previous.distance) && Double.isFinite(current.distance)) {
+        if (!usesDuelPolicy() && (sameTarget || mode == Mode.GO) && Double.isFinite(previous.distance) && Double.isFinite(current.distance)) {
             double progress = MathHelper.clamp(previous.distance - current.distance, -0.5, 0.5);
             reward += progress * 0.5;
         }
@@ -851,14 +929,14 @@ public final class GameBotClient implements ClientModInitializer {
             if (close && !arrived) reward += 1;
             arrived = close;
         }
-        if (mode == Mode.DUEL) {
+        if (usesDuelPolicy()) {
             reward += DuelPolicy.pursuitReward(previous.combatRange, current.combatRange, swordCycle.phase(), STEP_TICKS);
             reward += DuelAim.improvement(previous.aim, current.aim, mouseStep, aimAssist);
             reward += swordCycle.step(current.combatRange, current.charge, STEP_TICKS);
         }
         lastReward = reward;
         if (training) {
-            if (mode == Mode.DUEL) {
+            if (usesDuelPolicy()) {
                 var masks = duelMasks(current);
                 String base = stateKey(current), head = DuelDecisions.headKey(base), body = DuelDecisions.bodyKey(base);
                 agent.seedFrom(head, base);
@@ -880,6 +958,7 @@ public final class GameBotClient implements ClientModInitializer {
                     + CombatRewards.precisionBonus(hit.aimError())
                     + CombatRewards.sprintBonus(hit.sprinting(), hit.charge());
                 swordCycle.hit();
+                hitBonuses += combo.dealt(combatTick);
                 pendingHits.clear();
                 return;
             }

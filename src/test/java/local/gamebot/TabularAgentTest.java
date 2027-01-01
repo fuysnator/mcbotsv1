@@ -150,6 +150,10 @@ public final class TabularAgentTest {
         if (DuelPolicy.pursuitReward(6, 6, SwordCycle.Phase.SEEK) >= 0
             || DuelPolicy.pursuitReward(6, 5, SwordCycle.Phase.SEEK) <= 0)
             throw new AssertionError("Orbit time cost");
+        String key = DuelDecisions.policyKey("DUEL,3", SwordCycle.Phase.SEEK, 0, 1, 3, 0, "1,2", 0);
+        if (!key.equals("DUEL,3,0,0,P4,1,1,C,0,P5,M,1,2")
+            || !DuelDecisions.bodyKey(key).endsWith(",P5,M,1,2,B2"))
+            throw new AssertionError("Shared policy state format");
         boolean[] aimedActions = pursuit.options(3, 2.9, SwordCycle.Phase.SEEK, true);
         boolean canHit = false;
         for (int i = 0; i < aimedActions.length; i++)

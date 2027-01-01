@@ -347,9 +347,8 @@ public final class NpcBrain {
             DuelDecisions.split(options(o), Double.isFinite(o.range) && o.bearing != 9), o.aim), modelOwner.focus);
     }
     private String key(Observation o) {
-        return o.state + "," + cycle.phase().ordinal() + "," + cycle.lingerBand() + ",P4," + policy.searchDirection()
-            + "," + DuelPolicy.rangeBand(o.range) + ",C," + o.combo + ",P5,M," + memory.bands()
-            + (modelOwner.focus == 0 ? "" : ",F," + modelOwner.focus);
+        return DuelDecisions.policyKey(o.state, cycle.phase(), cycle.lingerBand(), policy.searchDirection(),
+            o.range, o.combo, memory.bands(), modelOwner.focus);
     }
 
     private void settle(Observation current, boolean terminal, double bonus) {

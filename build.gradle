@@ -2,7 +2,7 @@ plugins {
     id 'fabric-loom' version '1.14.10'
 }
 
-version = '1.29.4'
+version = '1.29.5'
 group = 'local.gamebot'
 
 repositories {

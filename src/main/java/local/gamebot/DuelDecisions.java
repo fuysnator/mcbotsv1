@@ -22,6 +22,13 @@ public final class DuelDecisions {
     public static String headKey(String state) { return state + ",H2"; }
     public static String bodyKey(String state) { return state + ",B2"; }
 
+    static String policyKey(String state, SwordCycle.Phase phase, int linger, int direction,
+                            double range, int combo, String motion, int focus) {
+        return state + "," + phase.ordinal() + "," + linger + ",P4," + direction
+            + "," + DuelPolicy.rangeBand(range) + ",C," + combo + ",P5,M," + motion
+            + (focus == 0 ? "" : ",F," + focus);
+    }
+
     /** Near the target, keep the look policy from repeatedly overshooting or reversing. */
     static Masks stabilize(Masks masks, DuelAim.Sample aim) {
         if (aim == null) return masks;
