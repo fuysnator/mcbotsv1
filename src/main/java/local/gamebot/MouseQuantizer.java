@@ -51,7 +51,7 @@ public final class MouseQuantizer {
             if (error < bestError) {
                 bestError = error;
                 bestCounts = counts;
-                bestDegrees = degrees;
+                bestDegrees = angle;
             }
         }
         return bestCounts > 0 ? new TenthStep(bestCounts, bestDegrees) : null;

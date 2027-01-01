@@ -2,13 +2,13 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.29.1 mod JAR](dist/minecraft-game-bot-1.29.1.jar) can be installed directly.
+The included [1.29.2 mod JAR](dist/minecraft-game-bot-1.29.2.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.29.1.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.29.2.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
 
 Repeated clicks now incur escalating carrot penalties. Uncharged attempts cost 1.5–3.5 carrots, with up to 3 additional carrots for rapid repeats. Confirmed hits no longer refund the click penalty.
 
@@ -102,7 +102,7 @@ These commands run in your Minecraft client and work without BotLearn on the ser
 | `/gamebot status` | Show local learning statistics. |
 | `/gamebot stop` or **F8** | Release the controls. |
 
-Press **K** in the world to start local duel control against the nearest player, bot or NPC within 64 blocks. Visible targets are preferred at equal distance. Rebind it under Game Bot controls. Custom mouse sensitivity settings use the closest whole-count rotation step; the default sensitivity keeps the exact tenth-degree grid.
+Press **K** in the world to start local duel control against the nearest player, bot or NPC within 64 blocks. Visible targets are preferred at equal distance. Rebind it under Game Bot controls. Custom mouse sensitivity settings use the closest whole-count rotation step and are not snapped to the tenth-degree grid; the default sensitivity keeps the exact tenth-degree grid.
 
 Start with smooth camera disabled. Starting yaw and pitch are rounded to tenths of a degree. Default mouse sensitivity works with the tenth-degree input steps. The server-side `/botlearn start` NPC arena is a separate feature and requires the mod in the world or on the server.
 

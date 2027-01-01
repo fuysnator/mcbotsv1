@@ -83,6 +83,7 @@ public final class GameBotClient implements ClientModInitializer {
     private double mouseScale;
     private MouseQuantizer.TenthStep mouseStep;
     private double lastScale = -1;
+    private boolean exactGrid = true;
     private int ticksSinceAttack = 100;
     private double lastReward;
     private double hitBonuses;
@@ -466,12 +467,14 @@ public final class GameBotClient implements ClientModInitializer {
 
     private String aimProblem(MinecraftClient client, boolean requireTenthAngles) {
         if (client.options.smoothCameraEnabled) return "Disable smooth camera for tenth-degree rotation.";
-        if (requireTenthAngles && (!MouseQuantizer.nearTenth(client.player.getYaw()) || !MouseQuantizer.nearTenth(client.player.getPitch())))
+        if (requireTenthAngles && exactGrid
+            && (!MouseQuantizer.nearTenth(client.player.getYaw()) || !MouseQuantizer.nearTenth(client.player.getPitch())))
             return "Camera rotation left the 0.1-degree grid. Restart control to round it.";
         boolean spyglass = client.options.getPerspective().isFirstPerson() && client.player.isUsingSpyglass();
         double scale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
         if (scale != lastScale) {
             mouseStep = MouseQuantizer.controlStep(scale);
+            exactGrid = MouseQuantizer.tenthStep(scale) != null;
             lastScale = scale;
         }
         return mouseStep == null ? "This sensitivity cannot produce a usable mouse step." : null;
@@ -584,8 +587,10 @@ public final class GameBotClient implements ClientModInitializer {
             return;
         }
         // Remove floating-point noise after a legal tenth-degree mouse movement.
-        client.player.setYaw(MouseQuantizer.snap(client.player.getYaw()));
-        client.player.setPitch(MouseQuantizer.snap(client.player.getPitch()));
+        if (exactGrid) {
+            client.player.setYaw(MouseQuantizer.snap(client.player.getYaw()));
+            client.player.setPitch(MouseQuantizer.snap(client.player.getPitch()));
+        }
         if (stepTicks != 0 && mouseScale != lastScale) stepTicks = 0;
         if (stepTicks == 0) {
             Observation current = observe(client);
