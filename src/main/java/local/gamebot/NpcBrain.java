@@ -25,6 +25,7 @@ public final class NpcBrain {
     private TabularAgent agent;
     private final NpcBrain modelOwner;
     private final SwordCycle cycle = new SwordCycle();
+    private final ClickDiscipline clicks = new ClickDiscipline();
     private final ComboMeter combo = new ComboMeter();
     private final DuelPolicy policy = new DuelPolicy();
     private final ControlSmoother smoother = new ControlSmoother();
@@ -109,7 +110,7 @@ public final class NpcBrain {
     public void resetLearningState() {
         previous = null;
         hitReward = lastReward = roundCarrots = 0;
-        cycle.reset(); combo.reset(); policy.reset(); smoother.reset(); aimCorrection.reset(); aimAnchor.reset(); memory.clear(); returns.clear();
+        cycle.reset(); clicks.reset(); combo.reset(); policy.reset(); smoother.reset(); aimCorrection.reset(); aimAnchor.reset(); memory.clear(); returns.clear();
     }
 
     public void configureLearning(int replay, int exploration) {
@@ -154,6 +155,7 @@ public final class NpcBrain {
         lastReward = 0;
         roundCarrots = 0;
         cycle.reset();
+        clicks.reset();
         smoother.reset();
         aimCorrection.reset();
         aimAnchor.reset();
@@ -239,8 +241,9 @@ public final class NpcBrain {
         var controls = smoother.apply(action, yawUnits, pitchUnits);
         apply(bot, controls.action(), controls.yaw(), controls.pitch());
         if (controls.action().attack()) {
-            skills.attempt(); hitReward -= 0.08;
-            if (attack(bot, target)) hitReward += 0.08;
+            skills.attempt();
+            hitReward -= clicks.penalty(bot.getEntityWorld().getTime(), bot.getAttackCooldownProgress(0.5F));
+            attack(bot, target);
         }
         if (!running) return null;
         return describe && (choicesTotal - DuelTiming.DECISIONS_PER_TICK) % 8 == 0

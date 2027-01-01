@@ -87,6 +87,7 @@ public final class GameBotClient implements ClientModInitializer {
     private long combatTick;
     private final ArrayDeque<HitSample> pendingHits = new ArrayDeque<>();
     private final SwordCycle swordCycle = new SwordCycle();
+    private final ClickDiscipline clicks = new ClickDiscipline();
     private final DuelPolicy duelPolicy = new DuelPolicy();
     private String previousState;
     private String previousHeadState;
@@ -426,6 +427,7 @@ public final class GameBotClient implements ClientModInitializer {
         hitBonuses = 0;
         pendingHits.clear();
         swordCycle.reset();
+        clicks.reset();
         duelPolicy.reset();
         say(client, "Mode: " + mode + ". F8 stops.");
         return true;
@@ -461,6 +463,7 @@ public final class GameBotClient implements ClientModInitializer {
         pendingHits.clear();
         hitBonuses = 0;
         swordCycle.reset();
+        clicks.reset();
         release(client);
         save();
         if (announce) say(client, "Stopped.");
@@ -594,7 +597,8 @@ public final class GameBotClient implements ClientModInitializer {
             mouseY = controls.pitch() * mouseInvert;
             if (appliedAction.attack() && !client.options.attackKey.isUnbound()) {
                 KeyBinding.onKeyPressed(InputUtil.fromTranslationKey(client.options.attackKey.getBoundKeyTranslationKey()));
-                if (mode == Mode.DUEL) hitBonuses -= 0.08;
+                if (mode == Mode.DUEL)
+                    hitBonuses -= clicks.penalty(client.world.getTime(), client.player.getAttackCooldownProgress(0.5F));
                 ticksSinceAttack = 0;
             }
             if (appliedAction.use() && !client.options.useKey.isUnbound()) {
@@ -780,7 +784,7 @@ public final class GameBotClient implements ClientModInitializer {
         pendingHits.removeIf(hit -> combatTick - hit.tick() > 20);
         for (HitSample hit : pendingHits) {
             if (hit.target().getHealth() < hit.health()) {
-                hitBonuses += 1.08 + CombatRewards.bonus(hit.distance(), hit.charge(), hit.critical())
+                hitBonuses += 1.0 + CombatRewards.bonus(hit.distance(), hit.charge(), hit.critical())
                     + CombatRewards.precisionBonus(hit.aimError());
                 swordCycle.hit();
                 pendingHits.clear();

@@ -7,6 +7,15 @@ public final class TabularAgentTest {
     public static void main(String[] args) throws Exception {
         LearningProfilesTest.run();
         TrainingUpgradeTest.run();
+        var clicks = new ClickDiscipline();
+        if (clicks.penalty(0, 1) != 0 || clicks.penalty(10, .5f) < 2)
+            throw new AssertionError("Click discipline cooldown");
+        double repeated = clicks.penalty(11, .5f);
+        if (repeated <= 3 || clicks.penalty(12, .5f) <= repeated)
+            throw new AssertionError("Escalating click penalty");
+        if (clicks.penalty(30, 1) != 0) throw new AssertionError("Charged click penalty");
+        clicks.reset();
+        if (clicks.penalty(31, 1) != 0) throw new AssertionError("Click reset");
         var smooth = new ControlSmoother();
         smooth.setPercent(100);
         var input = new TabularAgent.Action(1, 0, 0, 0, true, true, true, false);
