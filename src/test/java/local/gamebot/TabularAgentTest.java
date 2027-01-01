@@ -5,6 +5,7 @@ import java.util.Random;
 
 public final class TabularAgentTest {
     public static void main(String[] args) throws Exception {
+        if (DuelTiming.STEP_TICKS != 1) throw new AssertionError("Decisions must run every tick");
         TrainingHistoryTest.run();
         GlobalLearningTest.run();
         BotLeaderboardTest.run();
@@ -147,6 +148,8 @@ public final class TabularAgentTest {
             TabularAgent restored = new TabularAgent(new Random(8));
             restored.load(file);
             if (restored.decisions() != agent.decisions()) throw new AssertionError("Step count was not restored");
+            if (Math.abs(restored.epsilon() - agent.epsilon()) > 1e-12)
+                throw new AssertionError("Exploration age was not restored");
             if (restored.choose("test", false) != preferred) throw new AssertionError("Policy was not restored");
             if (restored.epsilon() >= 0.9) throw new AssertionError("Exploration did not decay");
             Files.writeString(file, "gamebot-q-v1\t123\nDUEL,legacy" + "\t0".repeat(37) + "\n");

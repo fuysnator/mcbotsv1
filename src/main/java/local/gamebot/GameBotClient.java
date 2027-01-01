@@ -412,7 +412,8 @@ public final class GameBotClient implements ClientModInitializer {
                 mode == Mode.DUEL ? DuelAim.explorationActions(allowed, current.aim) : null);
             previous = current;
             var action = TabularAgent.ACTIONS.get(actionIndex);
-            if (hud.enabled()) hud.accept(agent.describe(previousState, actionIndex, (float) lastReward, mode == Mode.DUEL, allowed));
+            if (hud.enabled() && combatTick % 4 == 0)
+                hud.accept(agent.describe(previousState, actionIndex, (float) lastReward, mode == Mode.DUEL, allowed));
             boolean spyglass = client.options.getPerspective().isFirstPerson()
                 && client.player.isUsingSpyglass();
             mouseScale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
@@ -577,7 +578,7 @@ public final class GameBotClient implements ClientModInitializer {
             arrived = close;
         }
         if (mode == Mode.DUEL) {
-            reward += DuelPolicy.pursuitReward(previous.combatRange, current.combatRange, swordCycle.phase());
+            reward += DuelPolicy.pursuitReward(previous.combatRange, current.combatRange, swordCycle.phase(), STEP_TICKS);
             reward += DuelAim.improvement(previous.aim, current.aim, mouseStep, aimAssist);
             if (current.aim != null && current.aim.aimed()) reward += 0.15 * STEP_TICKS / 4.0;
             reward += swordCycle.step(current.combatRange, current.charge, STEP_TICKS);
@@ -586,7 +587,7 @@ public final class GameBotClient implements ClientModInitializer {
         if (training) {
             boolean[] allowed = mode == Mode.DUEL ? duelPolicy.options(current.bearing, current.combatRange, swordCycle.phase(), current.aim != null && current.aim.aimed()) : null;
             agent.learn(previousState, actionIndex, reward, stateKey(current), terminal, allowed);
-            if (agent.decisions() % 200 == 0) save();
+            if (agent.decisions() % 600 == 0) save();
         }
         previous = null;
     }

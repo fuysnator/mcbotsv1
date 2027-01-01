@@ -33,10 +33,8 @@ public final class NpcBrain {
     private boolean training;
     private boolean running;
     private boolean canSave = true;
-    private int step;
     private int actionIndex;
-    private int yawUnits;
-    private int pitchUnits;
+    private long lastCheckpointNanos = System.nanoTime();
     private String previousState;
     private Observation previous;
     private double hitReward;
@@ -87,14 +85,12 @@ public final class NpcBrain {
             aimAssist = percent;
             agent.clearReplay();
             previous = null;
-            step = 0;
         }
     }
 
     public void start(boolean training) {
         this.training = training;
         running = true;
-        step = 0;
         previous = null;
         hitReward = 0;
         lastReward = 0;
@@ -108,7 +104,6 @@ public final class NpcBrain {
         if (training == value) return;
         training = value;
         previous = null;
-        step = 0;
         if (modelOwner == this) save();
     }
 
@@ -128,6 +123,7 @@ public final class NpcBrain {
 
     private void save() {
         if (modelOwner != this) { modelOwner.save(); return; }
+        lastCheckpointNanos = System.nanoTime();
         if (!canSave || agent.decisions() == 0) return;
         try { agent.save(model); }
         catch (IOException e) { System.err.println("[BotLearn] Could not save NPC model: " + e); }
@@ -140,39 +136,34 @@ public final class NpcBrain {
     public DecisionPayload tick(ArenaNpc bot, ServerPlayerEntity target, boolean describe) {
         if (!running || !bot.isAlive() || target == null || !target.isAlive()
             || bot.getEntityWorld() != target.getEntityWorld()) return null;
-        if (step == 0) {
-            Observation current = observe(bot, target);
-            if (previous != null) settle(current, false, 0);
-            boolean[] allowed = options(current);
-            previousState = key(current);
-            actionIndex = agent.choose(previousState, training, true, allowed, DuelAim.explorationActions(allowed, current.aim));
-            choicesTotal++;
-            if (current.aim != null) {
-                aimSamples++;
-                if (current.aim.aimed()) aimedSamples++;
-                aimErrorTotal += Math.hypot(current.aim.yawError(), current.aim.pitchError());
-            }
-            previous = current;
-            var action = TabularAgent.ACTIONS.get(actionIndex);
-            yawUnits = MouseQuantizer.wholeUnits(action.yaw(), mouse)
-                + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.yawError(), mouse, aimAssist));
-            pitchUnits = MouseQuantizer.wholeUnits(action.pitch(), mouse)
-                + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouse, aimAssist));
-            apply(bot, action);
-            if (action.attack()) attack(bot, target);
-            if (!running) return null;
-            step = 1;
-            return describe ? agent.describe(previousState, actionIndex, (float) lastReward, true, allowed) : null;
+        Observation current = observe(bot, target);
+        if (previous != null) settle(current, false, 0);
+        boolean[] allowed = options(current);
+        previousState = key(current);
+        actionIndex = agent.choose(previousState, training, true, allowed, DuelAim.explorationActions(allowed, current.aim));
+        choicesTotal++;
+        if (current.aim != null) {
+            aimSamples++;
+            if (current.aim.aimed()) aimedSamples++;
+            aimErrorTotal += Math.hypot(current.aim.yawError(), current.aim.pitchError());
         }
-        apply(bot, TabularAgent.ACTIONS.get(actionIndex));
-        step = (step + 1) % DuelTiming.STEP_TICKS;
-        return null;
+        previous = current;
+        var action = TabularAgent.ACTIONS.get(actionIndex);
+        int yawUnits = MouseQuantizer.wholeUnits(action.yaw(), mouse)
+            + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.yawError(), mouse, aimAssist));
+        int pitchUnits = MouseQuantizer.wholeUnits(action.pitch(), mouse)
+            + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouse, aimAssist));
+        apply(bot, action, yawUnits, pitchUnits);
+        if (action.attack()) attack(bot, target);
+        if (!running) return null;
+        return describe && (choicesTotal - 1) % 4 == 0
+            ? agent.describe(previousState, actionIndex, (float) lastReward, true, allowed) : null;
     }
 
-    private void apply(ArenaNpc bot, TabularAgent.Action action) {
+    private void apply(ArenaNpc bot, TabularAgent.Action action, int yawUnits, int pitchUnits) {
         bot.input(action);
-        double dx = MouseQuantizer.portion(yawUnits, step, DuelTiming.STEP_TICKS) * mouse.counts() * scale;
-        double dy = MouseQuantizer.portion(pitchUnits, step, DuelTiming.STEP_TICKS) * mouse.counts() * scale;
+        double dx = yawUnits * mouse.counts() * scale;
+        double dy = pitchUnits * mouse.counts() * scale;
         bot.changeLookDirection(dx, dy);
         bot.setYaw(Math.round(bot.getYaw()));
         bot.setPitch(Math.round(bot.getPitch()));
@@ -250,7 +241,7 @@ public final class NpcBrain {
     }
 
     private void settle(Observation current, boolean terminal, double bonus) {
-        double reward = -0.01 * DuelTiming.STEP_TICKS / 4.0 + bonus + hitReward + DuelPolicy.pursuitReward(previous.range, current.range, cycle.phase())
+        double reward = -0.01 * DuelTiming.STEP_TICKS / 4.0 + bonus + hitReward + DuelPolicy.pursuitReward(previous.range, current.range, cycle.phase(), DuelTiming.STEP_TICKS)
             + cycle.step(current.range, current.charge, DuelTiming.STEP_TICKS);
         hitReward = 0;
         reward += DuelAim.improvement(previous.aim, current.aim, mouse, aimAssist);
@@ -262,7 +253,7 @@ public final class NpcBrain {
         if (training) {
             boolean[] allowed = options(current);
             agent.learn(previousState, actionIndex, reward, key(current), terminal, allowed);
-            if (agent.decisions() % 200 == 0) save();
+            if (System.nanoTime() - modelOwner.lastCheckpointNanos >= 30_000_000_000L) save();
         }
     }
 }

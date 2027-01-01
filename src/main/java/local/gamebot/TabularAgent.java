@@ -22,7 +22,7 @@ public final class TabularAgent {
     public static final List<Action> ACTIONS = makeActions();
     private static final int V13_ACTION_COUNT = 54;
     private static final double ALPHA = 0.18;
-    private static final double GAMMA = 0.97;
+    private static final double GAMMA = Math.pow(0.94, DuelTiming.STEP_TICKS / 4.0);
     private static final int REPLAY_CAPACITY = 12000;
     private static final int REPLAY_WARMUP = 32;
     private record Experience(String state, int action, double reward, String next, boolean terminal, boolean[] allowed) {}
@@ -40,6 +40,8 @@ public final class TabularAgent {
     private final Map<String, Replay> replays = new HashMap<>();
     private final Random random;
     private long decisions;
+    // Measured in two-tick intervals to preserve exploration decay across versions.
+    private double explorationAge;
     private long updates;
     private int replayUpdates = 4;
     private int explorationPercent = -1;
@@ -124,7 +126,7 @@ public final class TabularAgent {
 
     public double epsilon() {
         if (explorationPercent >= 0) return explorationPercent / 100.0;
-        return Math.max(0.05, 0.9 * Math.exp(-decisions / 12000.0));
+        return Math.max(0.05, 0.9 * Math.exp(-explorationAge / 12000.0));
     }
 
     public void setReplayUpdates(int value) {
@@ -163,6 +165,7 @@ public final class TabularAgent {
             }
         }
         decisions = Math.addExact(ownSteps, otherSteps);
+        explorationAge += other.explorationAge;
         replays.clear();
     }
 
@@ -182,7 +185,10 @@ public final class TabularAgent {
         double[] row = values.computeIfAbsent(state, ignored -> new double[ACTIONS.size()]);
         List<Integer> candidates = candidates(swordOnly, allowed);
         double exploration = training ? epsilon() : 0;
-        if (training) decisions++;
+        if (training) {
+            decisions++;
+            explorationAge += DuelTiming.STEP_TICKS / 2.0;
+        }
         if (random.nextDouble() < exploration) {
             if (guided != null && random.nextDouble() < 0.35) {
                 List<Integer> preferred = candidates(swordOnly, guided);
@@ -296,7 +302,7 @@ public final class TabularAgent {
     public void save(Path path) throws IOException {
         Files.createDirectories(path.getParent());
         List<String> lines = new ArrayList<>();
-        lines.add("gamebot-q-v1\t" + decisions);
+        lines.add("gamebot-q-v1\t" + decisions + "\t" + explorationAge);
         for (var entry : values.entrySet()) {
             StringBuilder line = new StringBuilder(entry.getKey());
             for (double value : entry.getValue()) line.append('\t').append(value);
@@ -316,11 +322,13 @@ public final class TabularAgent {
         List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
         if (lines.isEmpty()) throw new IOException("Empty model");
         String[] header = lines.get(0).split("\t");
-        if (header.length != 2 || !header[0].equals("gamebot-q-v1")) throw new IOException("Unknown model format");
+        if ((header.length != 2 && header.length != 3) || !header[0].equals("gamebot-q-v1")) throw new IOException("Unknown model format");
         Map<String, double[]> loaded = new HashMap<>();
         try {
             long loadedDecisions = Long.parseLong(header[1]);
             if (loadedDecisions < 0) throw new NumberFormatException();
+            double loadedAge = header.length == 3 ? Double.parseDouble(header[2]) : loadedDecisions;
+            if (!Double.isFinite(loadedAge) || loadedAge < 0) throw new NumberFormatException();
             for (int i = 1; i < lines.size(); i++) {
                 String[] fields = lines.get(i).split("\t");
                 if (fields.length != ACTIONS.size() + 1 && fields.length != V13_ACTION_COUNT + 1
@@ -338,6 +346,7 @@ public final class TabularAgent {
             replays.clear();
             updates = 0;
             decisions = loadedDecisions;
+            explorationAge = loadedAge;
         } catch (NumberFormatException e) {
             throw new IOException("Invalid model data", e);
         }
