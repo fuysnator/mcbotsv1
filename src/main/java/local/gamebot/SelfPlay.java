@@ -39,7 +39,7 @@ final class SelfPlay {
     private static final int MAX_RUNNING = 32;
     private final Path file;
     private final NpcBrain policy;
-    private final TrainingHistory history;
+    private TrainingHistory history;
     private final Map<UUID, Integer> historyViewers = new HashMap<>();
     private long historySentMinute = -1;
     private final Map<Integer, Arena> arenas = new LinkedHashMap<>();
@@ -99,6 +99,22 @@ final class SelfPlay {
     SelfPlay(Path file, NpcBrain policy, TrainingHistory history) {
         this.file = file; this.policy = policy;
         this.history = history;
+    }
+
+    void checkpointProfile() throws IOException {
+        for (Arena arena : arenas.values()) collect(arena);
+        if (!history.checkpoint(System.currentTimeMillis() / 1000, true)) throw new IOException("Could not save profile history.");
+    }
+
+    void switchHistory(TrainingHistory next) {
+        history = next;
+        historySentMinute = -1;
+        for (Arena arena : arenas.values()) {
+            if (arena.brainA != null) {
+                arena.brainA.resetLearningState(); arena.brainB.resetLearningState();
+                arena.previousA = arena.brainA.metrics(); arena.previousB = arena.brainB.metrics();
+            }
+        }
     }
 
     void settings(boolean training, int aimAssist, int smoothing, int delay, int timeout) {

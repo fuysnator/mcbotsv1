@@ -49,12 +49,13 @@ public final class GameBotClient implements ClientModInitializer {
                              boolean critical, long tick) {}
 
     private static final int STEP_TICKS = DuelTiming.STEP_TICKS;
-    private final TabularAgent agent = new TabularAgent(new Random());
+    private TabularAgent agent = new TabularAgent(new Random());
     private final DecisionHud hud = new DecisionHud();
     private final ControlSmoother smoother = new ControlSmoother();
     private TabularAgent.Action appliedAction;
     private final Set<Long> visited = new HashSet<>();
-    private final Path model = FabricLoader.getInstance().getConfigDir().resolve("gamebot-q.tsv");
+    private Path model = FabricLoader.getInstance().getConfigDir().resolve("gamebot-q.tsv");
+    private LearningProfiles profiles;
     private final Path learningConfig = FabricLoader.getInstance().getConfigDir().resolve("gamebot-training.properties");
     private Mode mode = Mode.OFF;
     private boolean training = true;
@@ -91,10 +92,19 @@ public final class GameBotClient implements ClientModInitializer {
     private SelfPlayStatsPayload selfPlayStats;
     private SelfPlayHistoryPayload selfPlayHistory;
     private boolean openStatsRequested;
+    private boolean openProfilesRequested;
 
     @Override
     public void onInitializeClient() {
         loadLearningSettings();
+        try {
+            profiles = new LearningProfiles(FabricLoader.getInstance().getConfigDir().resolve("botlearn/client"), model, "client-q.tsv");
+            applyLocalProfileSettings(profiles.settings(profiles.active()));
+            model = profiles.model(profiles.active());
+        } catch (IOException | IllegalArgumentException e) {
+            profiles = null;
+            System.err.println("[Game Bot] Could not open local profiles: " + e);
+        }
         try {
             agent.load(model);
         } catch (IOException e) {
@@ -112,6 +122,12 @@ public final class GameBotClient implements ClientModInitializer {
             selfPlayStats = payload;
         });
         ClientPlayNetworking.registerGlobalReceiver(SelfPlayHistoryPayload.ID, (payload, context) -> selfPlayHistory = payload);
+        ClientPlayNetworking.registerGlobalReceiver(ProfilePayload.ID, (payload, context) -> {
+            var client = context.client();
+            if (payload.open()) client.setScreen(new ProfileScreen(payload));
+            else if (client.currentScreen instanceof ProfileScreen screen) screen.update(payload);
+            selfPlayHistory = null;
+        });
         ClientPlayNetworking.registerGlobalReceiver(BotCommandPayload.ID, (payload, context) -> {
             if (localControl) return;
             MinecraftClient client = context.client();
@@ -143,6 +159,7 @@ public final class GameBotClient implements ClientModInitializer {
         });
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
             dispatcher.register(literal("gamebot")
+                .then(literal("profiles").executes(context -> { openProfilesRequested = true; return 1; }))
                 .then(literal("stats").executes(context -> {
                     openStatsRequested = true;
                     return 1;
@@ -161,11 +178,13 @@ public final class GameBotClient implements ClientModInitializer {
                 .then(literal("learn").then(literal("on").executes(context -> {
                     stop(MinecraftClient.getInstance(), false);
                     training = true;
+                    saveLocalProfileSettings();
                     say(MinecraftClient.getInstance(), "Learning on.");
                     return 1;
                 })).then(literal("off").executes(context -> {
                     stop(MinecraftClient.getInstance(), false);
                     training = false;
+                    saveLocalProfileSettings();
                     say(MinecraftClient.getInstance(), "Learning off. Start a mode to use the saved policy.");
                     return 1;
                 })).then(literal("aimassist").then(argument("percent", IntegerArgumentType.integer(0, 100)).executes(context ->
@@ -242,6 +261,12 @@ public final class GameBotClient implements ClientModInitializer {
     private int learningSettings(int replay, int explore) {
         agent.setReplayUpdates(replay);
         agent.setExplorationPercent(explore);
+        if (profiles != null) {
+            saveLocalProfileSettings();
+            say(MinecraftClient.getInstance(), "Replay " + replay + " | exploration " + (explore < 0 ? "auto" : explore + "%")
+                + " | aim assist " + aimAssist + "% | smoothing " + smoother.percent() + "%");
+            return 1;
+        }
         Properties p = new Properties();
         p.setProperty("replay", "" + replay);
         p.setProperty("explore", "" + explore);
@@ -254,6 +279,74 @@ public final class GameBotClient implements ClientModInitializer {
         say(MinecraftClient.getInstance(), "Replay " + replay + " | exploration " + (explore < 0 ? "auto" : explore + "%")
             + " | aim assist " + aimAssist + "% | smoothing " + smoother.percent() + "%");
         return 1;
+    }
+
+    private Properties localProfileSettings() {
+        Properties p = new Properties();
+        p.setProperty("training", "" + training); p.setProperty("replay", "" + agent.replayUpdates());
+        p.setProperty("explore", "" + agent.explorationPercent()); p.setProperty("aimassist", "" + aimAssist);
+        p.setProperty("smooth", "" + smoother.percent());
+        return p;
+    }
+
+    private void saveLocalProfileSettings() {
+        if (profiles == null) return;
+        try { profiles.saveSettings(profiles.active(), localProfileSettings()); }
+        catch (IOException e) { System.err.println("[Game Bot] Could not save local profile settings: " + e); }
+    }
+
+    private void applyLocalProfileSettings(Properties p) {
+        if (p.isEmpty()) return;
+        training = Boolean.parseBoolean(p.getProperty("training", "" + training));
+        agent.setReplayUpdates(LearningProfiles.number(p, "replay", agent.replayUpdates(), 0, 16));
+        agent.setExplorationPercent(LearningProfiles.number(p, "explore", agent.explorationPercent(), -1, 100));
+        aimAssist = LearningProfiles.number(p, "aimassist", aimAssist, 0, 100);
+        smoother.setPercent(LearningProfiles.number(p, "smooth", smoother.percent(), 0, 100));
+    }
+
+    private ProfilePayload localSnapshot(String message) throws IOException {
+        return new ProfilePayload(false, profiles.active(), profiles.names(), training, agent.replayUpdates(),
+            agent.explorationPercent(), aimAssist, smoother.percent(), 0, 0, message);
+    }
+
+    private void handleLocalProfile(ProfileRequest request) {
+        String message = "";
+        try {
+            if (request.action().equals("create") || request.action().equals("select")) {
+                String id = LearningProfiles.normalize(request.name());
+                if (request.action().equals("create")) {
+                    id = profiles.create(id); profiles.saveSettings(id, localProfileSettings());
+                }
+                if (!profiles.names().contains(id)) throw new IllegalArgumentException("Unknown profile.");
+                if (!id.equals(profiles.active())) {
+                    Properties settings = profiles.settings(id);
+                    var replacement = new TabularAgent(new Random());
+                    replacement.load(profiles.model(id));
+                    profiles.saveSettings(profiles.active(), localProfileSettings());
+                    if (canSave && agent.decisions() > 0) agent.save(model);
+                    profiles.activate(id);
+                    model = profiles.model(id); agent = replacement; canSave = true;
+                    applyLocalProfileSettings(settings);
+                    previous = null; pendingHits.clear(); hitBonuses = 0;
+                    smoother.reset(); swordCycle.reset(); duelPolicy.reset(); stepTicks = 0;
+                }
+                message = "Active profile: " + id;
+            } else if (request.action().equals("apply")) {
+                if (!request.name().equals(profiles.active())) throw new IllegalArgumentException("Active profile changed. Reload settings.");
+                if (request.replay() < 0 || request.replay() > 16 || request.explore() < -1 || request.explore() > 100
+                    || request.aim() < 0 || request.aim() > 100 || request.smooth() < 0 || request.smooth() > 100)
+                    throw new IllegalArgumentException("Settings are outside their allowed ranges.");
+                training = request.training(); agent.setReplayUpdates(request.replay()); agent.setExplorationPercent(request.explore());
+                aimAssist = request.aim(); smoother.setPercent(request.smooth()); agent.clearReplay(); previous = null;
+                profiles.saveSettings(profiles.active(), localProfileSettings()); message = "Settings saved.";
+            } else message = "Settings refreshed.";
+        } catch (IOException | IllegalArgumentException e) {
+            System.err.println("[Game Bot] Local profile operation failed: " + e);
+            message = e instanceof IllegalArgumentException ? e.getMessage() : "Profile operation failed. Check the log.";
+        }
+        try {
+            if (MinecraftClient.getInstance().currentScreen instanceof ProfileScreen screen) screen.update(localSnapshot(message));
+        } catch (IOException e) { System.err.println("[Game Bot] Could not list local profiles: " + e); }
     }
 
     private int setAimAssist(int percent) {
@@ -375,6 +468,12 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private void tick(MinecraftClient client) {
+        if (openProfilesRequested && client.world != null && client.currentScreen == null) {
+            openProfilesRequested = false;
+            if (profiles != null) try { client.setScreen(new ProfileScreen(localSnapshot(""), this::handleLocalProfile)); }
+            catch (IOException e) { say(client, "Could not open local profiles."); }
+            else say(client, "Local profiles are unavailable. Check the log.");
+        }
         while (stopKey.wasPressed()) userStop(client);
         while (statsKey.wasPressed()) {
             if (client.world != null && client.currentScreen == null) openStatsRequested = true;

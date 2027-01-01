@@ -22,13 +22,13 @@ public final class NpcBrain {
         static final Metrics ZERO = new Metrics(0, 0, 0, 0, 0, 0);
     }
     private record Observation(String state, int bearing, float health, float charge, double range, DuelAim.Sample aim, int combo) {}
-    private final TabularAgent agent;
+    private TabularAgent agent;
     private final NpcBrain modelOwner;
     private final SwordCycle cycle = new SwordCycle();
     private final ComboMeter combo = new ComboMeter();
     private final DuelPolicy policy = new DuelPolicy();
     private final ControlSmoother smoother = new ControlSmoother();
-    private final Path model;
+    private Path model;
     private final double scale = MouseQuantizer.scale(0.5, false);
     private final MouseQuantizer.WholeStep mouse = MouseQuantizer.wholeStep(scale);
     private boolean training;
@@ -51,7 +51,7 @@ public final class NpcBrain {
         this.model = model;
         this.agent = new TabularAgent(new Random());
         this.modelOwner = this;
-        try { agent.load(model); }
+        try { modelOwner.agent.load(model); }
         catch (IOException e) {
             canSave = false;
             System.err.println("[BotLearn] Could not load NPC model: " + e);
@@ -61,7 +61,6 @@ public final class NpcBrain {
     private NpcBrain(NpcBrain owner) {
         modelOwner = owner.modelOwner;
         model = modelOwner.model;
-        agent = modelOwner.agent;
         aimAssist = owner.aimAssist;
         smoother.setPercent(owner.smoother.percent());
     }
@@ -70,13 +69,35 @@ public final class NpcBrain {
     public NpcBrain fork() { return new NpcBrain(this); }
     public void flush() { save(); }
 
-    public void configureLearning(int replay, int exploration) {
-        agent.setReplayUpdates(replay);
-        agent.setExplorationPercent(exploration);
+    /** Load first and save the current policy before replacing the shared learner. */
+    public void switchModel(Path next) throws IOException {
+        if (modelOwner != this) { modelOwner.switchModel(next); return; }
+        if (model.equals(next)) return;
+        var replacement = new TabularAgent(new Random());
+        replacement.load(next);
+        replacement.setReplayUpdates(agent.replayUpdates());
+        replacement.setExplorationPercent(agent.explorationPercent());
+        if (canSave && agent.decisions() > 0) agent.save(model);
+        agent = replacement;
+        model = next;
+        canSave = true;
+        lastCheckpointNanos = System.nanoTime();
+        resetLearningState();
     }
 
-    public double epsilon() { return agent.epsilon(); }
-    public long updates() { return agent.updates(); }
+    public void resetLearningState() {
+        previous = null;
+        hitReward = lastReward = roundCarrots = 0;
+        cycle.reset(); combo.reset(); policy.reset(); smoother.reset();
+    }
+
+    public void configureLearning(int replay, int exploration) {
+        modelOwner.agent.setReplayUpdates(replay);
+        modelOwner.agent.setExplorationPercent(exploration);
+    }
+
+    public double epsilon() { return modelOwner.agent.epsilon(); }
+    public long updates() { return modelOwner.agent.updates(); }
     public int comboNow(long tick) { return combo.dealtAt(tick); }
     public int bestCombo() { return combo.best(); }
     Metrics metrics() { return new Metrics(choicesTotal, carrotsTotal, aimSamples, aimedSamples, aimErrorTotal, hitsTotal); }
@@ -87,7 +108,7 @@ public final class NpcBrain {
         if (percent < 0 || percent > 100) throw new IllegalArgumentException("Aim assist must be 0–100");
         if (aimAssist != percent) {
             aimAssist = percent;
-            agent.clearReplay();
+            modelOwner.agent.clearReplay();
             previous = null;
         }
     }
@@ -96,7 +117,7 @@ public final class NpcBrain {
         if (smoother.percent() != percent) {
             smoother.setPercent(percent);
             previous = null;
-            agent.clearReplay();
+            modelOwner.agent.clearReplay();
         }
     }
 
@@ -138,8 +159,8 @@ public final class NpcBrain {
     private void save() {
         if (modelOwner != this) { modelOwner.save(); return; }
         lastCheckpointNanos = System.nanoTime();
-        if (!canSave || agent.decisions() == 0) return;
-        try { agent.save(model); }
+        if (!canSave || modelOwner.agent.decisions() == 0) return;
+        try { modelOwner.agent.save(model); }
         catch (IOException e) { System.err.println("[BotLearn] Could not save NPC model: " + e); }
     }
 
@@ -156,11 +177,11 @@ public final class NpcBrain {
         String base = key(current);
         previousHeadState = DuelDecisions.headKey(base);
         previousState = DuelDecisions.bodyKey(base);
-        agent.seedFrom(previousHeadState, base);
-        agent.seedFrom(previousState, base);
-        headIndex = agent.choose(previousHeadState, training, true, masks.head(),
+        modelOwner.agent.seedFrom(previousHeadState, base);
+        modelOwner.agent.seedFrom(previousState, base);
+        headIndex = modelOwner.agent.choose(previousHeadState, training, true, masks.head(),
             DuelAim.explorationActions(masks.head(), current.aim), DuelTiming.STEP_TICKS / 4.0);
-        actionIndex = agent.choose(previousState, training, true, masks.body(), null, DuelTiming.STEP_TICKS / 4.0);
+        actionIndex = modelOwner.agent.choose(previousState, training, true, masks.body(), null, DuelTiming.STEP_TICKS / 4.0);
         choicesTotal += DuelTiming.DECISIONS_PER_TICK;
         if (current.aim != null) {
             aimSamples++;
@@ -179,7 +200,7 @@ public final class NpcBrain {
         if (controls.action().attack()) attack(bot, target);
         if (!running) return null;
         return describe && (choicesTotal - DuelTiming.DECISIONS_PER_TICK) % 8 == 0
-            ? agent.describePair(previousState, headIndex, actionIndex, (float) lastReward, masks.body()) : null;
+            ? modelOwner.agent.describePair(previousState, headIndex, actionIndex, (float) lastReward, masks.body()) : null;
     }
 
     private void apply(ArenaNpc bot, TabularAgent.Action action, int yawUnits, int pitchUnits) {
@@ -278,10 +299,10 @@ public final class NpcBrain {
         if (training) {
             var masks = masks(current);
             String base = key(current), head = DuelDecisions.headKey(base), body = DuelDecisions.bodyKey(base);
-            agent.seedFrom(head, base);
-            agent.seedFrom(body, base);
-            agent.learn(previousHeadState, headIndex, reward, head, terminal, masks.head());
-            agent.learn(previousState, actionIndex, reward, body, terminal, masks.body());
+            modelOwner.agent.seedFrom(head, base);
+            modelOwner.agent.seedFrom(body, base);
+            modelOwner.agent.learn(previousHeadState, headIndex, reward, head, terminal, masks.head());
+            modelOwner.agent.learn(previousState, actionIndex, reward, body, terminal, masks.body());
             if (System.nanoTime() - modelOwner.lastCheckpointNanos >= 30_000_000_000L) save();
         }
     }

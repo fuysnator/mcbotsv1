@@ -2,13 +2,21 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.17.0 mod JAR](dist/minecraft-game-bot-1.17.0.jar) can be installed directly.
+The included [1.18.0 mod JAR](dist/minecraft-game-bot-1.18.0.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.17.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.18.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+
+## Learning profiles
+
+Run `/botlearn profiles` as an operator to open the NPC and self-play profile manager. For client-controlled gameplay, use `/gamebot profiles` for a separate local profile manager. Both require the mod on the relevant side.
+
+Create a named profile to start with an empty learner and a separate history. Select `default` to return to the existing learning, or select any other saved profile. Switching saves the current model first and affects all NPC arenas on the server. Profile settings include learning, replay, exploration, aim assist and smoothing. The server GUI also includes round delay and timeout. Click a slider to set it, then **Apply**. Arena win totals remain attached to their world.
+
+Server profiles live under `config/botlearn/profiles/`, with the original model and history retained for `default`. Client profiles live under `config/botlearn/client/`, and the default client model remains at `config/gamebot-q.tsv`. Each installation remembers its active profile across worlds and restarts.
 
 ## Combined controls
 

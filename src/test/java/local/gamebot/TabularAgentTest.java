@@ -5,6 +5,7 @@ import java.util.Random;
 
 public final class TabularAgentTest {
     public static void main(String[] args) throws Exception {
+        LearningProfilesTest.run();
         var smooth = new ControlSmoother();
         smooth.setPercent(100);
         var input = new TabularAgent.Action(1, 0, 0, 0, true, true, true, false);

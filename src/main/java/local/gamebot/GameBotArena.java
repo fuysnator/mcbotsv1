@@ -101,6 +101,7 @@ public final class GameBotArena implements ModInitializer {
     private BlockPos corner2;
     private String cornerWorld = "";
     private Path config;
+    private LearningProfiles profiles;
     private ArenaSnapshot snapshot;
     private final Set<UUID> viewers = new HashSet<>();
     private DecisionPayload latest;
@@ -110,9 +111,16 @@ public final class GameBotArena implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(DecisionPayload.ID, DecisionPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(SelfPlayStatsPayload.ID, SelfPlayStatsPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(SelfPlayHistoryPayload.ID, SelfPlayHistoryPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(ProfilePayload.ID, ProfilePayload.CODEC);
+        PayloadTypeRegistry.playC2S().register(ProfileRequest.ID, ProfileRequest.CODEC);
         PayloadTypeRegistry.playC2S().register(SelfPlayRequestPayload.ID, SelfPlayRequestPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(SelfPlayRequestPayload.ID, (payload, context) -> {
             if (selfPlay != null) selfPlay.requestStats(context.player(), payload.hours());
+        });
+        ServerPlayNetworking.registerGlobalReceiver(ProfileRequest.ID, (payload, context) -> {
+            var player = context.player();
+            if (CommandManager.requirePermissionLevel(CommandManager.GAMEMASTERS_CHECK).test(player.getCommandSource()))
+                handleProfileRequest(player, payload);
         });
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             config = server.getSavePath(WorldSavePath.ROOT).resolve("gamebot-arena.properties");
@@ -120,12 +128,19 @@ public final class GameBotArena implements ModInitializer {
             load();
             var learning = GlobalLearning.open(FabricLoader.getInstance().getConfigDir().resolve("botlearn"),
                 server.getSavePath(WorldSavePath.ROOT));
-            npcBrain = new NpcBrain(learning.model());
+            try {
+                profiles = new LearningProfiles(FabricLoader.getInstance().getConfigDir().resolve("botlearn"));
+                applyProfileSettings(profiles.settings(profiles.active()));
+            } catch (IOException | IllegalArgumentException e) {
+                profiles = null;
+                System.err.println("[BotLearn] Could not open profiles: " + e);
+            }
+            npcBrain = new NpcBrain(profiles == null ? learning.model() : profiles.model(profiles.active()));
             npcBrain.configureLearning(replayUpdates, explorationPercent);
             npcBrain.setAimAssist(aimAssist);
             npcBrain.setSmoothing(smoothing);
             selfPlay = new SelfPlay(server.getSavePath(WorldSavePath.ROOT).resolve("gamebot-selfplay.properties"),
-                npcBrain, learning.history());
+                npcBrain, profiles == null ? learning.history() : profiles.history(profiles.active()));
             selfPlay.settings(training, aimAssist, smoothing, delay, timeout);
             selfPlay.load(server);
         });
@@ -140,6 +155,7 @@ public final class GameBotArena implements ModInitializer {
             viewers.clear();
             latest = null;
             selfPlay = null;
+            profiles = null;
         });
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             if (entity instanceof ServerPlayerEntity p && selfPlay != null && !selfPlay.allowDamage(p, source)) return false;
@@ -201,6 +217,7 @@ public final class GameBotArena implements ModInitializer {
             dispatcher.register(literal("botlearn").requires(CommandManager.requirePermissionLevel(CommandManager.GAMEMASTERS_CHECK))
                 .then(literal("help").executes(c -> help(c.getSource())))
                 .then(literal("status").executes(c -> status(c.getSource())))
+                .then(literal("profiles").executes(c -> openProfiles(c.getSource())))
                 .then(literal("create")
                     .then(literal("1v1").executes(c -> createSelfPlay(c.getSource()))
                         .then(argument("count", IntegerArgumentType.integer(1, 32)).executes(c ->
@@ -325,6 +342,7 @@ public final class GameBotArena implements ModInitializer {
         tell(s, "bot name <name> | player name <name> | bot botspawnposition | player playerspawnposition");
         tell(s, "start | stop | reset | next | status | rounds | delay <0-30> | timeout <seconds> | auto on/off");
         tell(s, "learn on/off | learn replay <0-16> | learn explore <0-100>/auto | learn aimassist <0-100> | learn smooth <0-100>");
+        tell(s, "profiles opens learning profiles and settings.");
         tell(s, "dissions | hud on/off");
         tell(s, "decisions | kit apply | swapspawns");
         tell(s, "arena pos1 | pos2 | save | on | off (optional terrain reset)");
@@ -341,6 +359,95 @@ public final class GameBotArena implements ModInitializer {
             + (npcBrain == null ? "" : String.format(java.util.Locale.ROOT, " | epsilon %.2f | updates %d", npcBrain.epsilon(), npcBrain.updates())));
         return 1;
     }
+    private Properties profileSettings() {
+        Properties p = new Properties();
+        p.setProperty("training", "" + training); p.setProperty("replay", "" + replayUpdates);
+        p.setProperty("explore", "" + explorationPercent); p.setProperty("aimassist", "" + aimAssist);
+        p.setProperty("smooth", "" + smoothing); p.setProperty("delay", "" + delay); p.setProperty("timeout", "" + timeout);
+        return p;
+    }
+
+    private static int setting(Properties p, String name, int fallback, int min, int max) {
+        return LearningProfiles.number(p, name, fallback, min, max);
+    }
+
+    private void applyProfileSettings(Properties p) {
+        if (p.isEmpty()) return;
+        training = Boolean.parseBoolean(p.getProperty("training", "" + training));
+        replayUpdates = setting(p, "replay", replayUpdates, 0, 16);
+        explorationPercent = setting(p, "explore", explorationPercent, -1, 100);
+        aimAssist = setting(p, "aimassist", aimAssist, 0, 100);
+        smoothing = setting(p, "smooth", smoothing, 0, 100);
+        delay = setting(p, "delay", delay, 0, 30); timeout = setting(p, "timeout", timeout, 0, 1800);
+    }
+
+    private int openProfiles(ServerCommandSource s) {
+        if (!(s.getEntity() instanceof ServerPlayerEntity player)) return error(s, "Open profiles as a player.");
+        if (profiles == null) return error(s, "Profiles are unavailable. Check the server log.");
+        if (!ServerPlayNetworking.canSend(player, ProfilePayload.ID)) return error(s, "Install BotLearn on the client to open profiles.");
+        sendProfiles(player, true, ""); return 1;
+    }
+
+    private void sendProfiles(ServerPlayerEntity player, boolean open, String message) {
+        if (profiles == null || !ServerPlayNetworking.canSend(player, ProfilePayload.ID)) return;
+        try {
+            ServerPlayNetworking.send(player, new ProfilePayload(open, profiles.active(), profiles.names(), training,
+                replayUpdates, explorationPercent, aimAssist, smoothing, delay, timeout,
+                message.substring(0, Math.min(160, message.length()))));
+        } catch (IOException e) { System.err.println("[BotLearn] Could not list profiles: " + e); }
+    }
+
+    private void handleProfileRequest(ServerPlayerEntity player, ProfileRequest request) {
+        if (profiles == null || npcBrain == null) return;
+        try {
+            switch (request.action()) {
+                case "create", "select" -> {
+                    String id = LearningProfiles.normalize(request.name());
+                    if (request.action().equals("create")) {
+                        id = profiles.create(id);
+                        profiles.saveSettings(id, profileSettings());
+                    }
+                    if (!profiles.names().contains(id)) throw new IllegalArgumentException("Unknown profile.");
+                    if (!id.equals(profiles.active())) {
+                        String old = profiles.active();
+                        Properties next = profiles.settings(id);
+                        profiles.saveSettings(old, profileSettings());
+                        if (selfPlay != null) selfPlay.checkpointProfile();
+                        npcBrain.switchModel(profiles.model(id));
+                        try { profiles.activate(id); }
+                        catch (IOException e) { npcBrain.switchModel(profiles.model(old)); throw e; }
+                        applyProfileSettings(next);
+                        if (selfPlay != null) selfPlay.switchHistory(profiles.history(id));
+                        configureProfile();
+                        save();
+                    }
+                    sendProfiles(player, false, "Active profile: " + id);
+                }
+                case "apply" -> {
+                    if (!request.name().equals(profiles.active())) throw new IllegalArgumentException("Active profile changed. Reload settings.");
+                    if (request.replay() < 0 || request.replay() > 16 || request.explore() < -1 || request.explore() > 100
+                        || request.aim() < 0 || request.aim() > 100 || request.smooth() < 0 || request.smooth() > 100
+                        || request.delay() < 0 || request.delay() > 30 || request.timeout() < 0 || request.timeout() > 1800)
+                        throw new IllegalArgumentException("Settings are outside their allowed ranges.");
+                    training = request.training(); replayUpdates = request.replay(); explorationPercent = request.explore();
+                    aimAssist = request.aim(); smoothing = request.smooth(); delay = request.delay(); timeout = request.timeout();
+                    configureProfile(); save(); sendProfiles(player, false, "Settings saved.");
+                }
+                case "refresh" -> sendProfiles(player, false, "Settings refreshed.");
+                default -> sendProfiles(player, false, "Unknown profile action.");
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            System.err.println("[BotLearn] Profile request failed: " + e);
+            sendProfiles(player, false, e instanceof IllegalArgumentException ? e.getMessage() : "Profile operation failed. Check the server log.");
+        }
+    }
+
+    private void configureProfile() {
+        npcBrain.configureLearning(replayUpdates, explorationPercent);
+        npcBrain.setAimAssist(aimAssist); npcBrain.setSmoothing(smoothing); npcBrain.setTraining(training);
+        selfSettings();
+    }
+
     private int setName(ServerCommandSource s, boolean bot, String name) {
         if (name.length() > 16 || !name.matches("[A-Za-z0-9_]+")) return error(s, "Use a Minecraft player name.");
         if (name.equalsIgnoreCase(bot ? playerName : botName)) return error(s, "Bot and player must be different.");
@@ -679,6 +786,8 @@ public final class GameBotArena implements ModInitializer {
     }
     private void save() {
         if (config == null) return;
+        if (profiles != null) try { profiles.saveSettings(profiles.active(), profileSettings()); }
+        catch (IOException e) { System.err.println("[BotLearn] Could not save profile settings: " + e); }
         Properties p = new Properties();
         p.setProperty("bot", botName); p.setProperty("player", playerName);
         if (botSpawn != null) p.setProperty("botSpawn", botSpawn.encode());
