@@ -36,7 +36,7 @@ final class GlobalLearning {
             for (Path source : worlds) {
                 try { importWorld(directory, model, history, markers, imported, source); }
                 catch (IOException | RuntimeException e) {
-                    System.err.println("[BotLearn] Could not import an older world: " + e);
+                    System.err.println("[BotLearn] Could not import learning from " + source + ": " + e);
                 }
             }
         } catch (IOException | RuntimeException e) {

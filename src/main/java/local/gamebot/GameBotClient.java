@@ -410,11 +410,13 @@ public final class GameBotClient implements ClientModInitializer {
             return false;
         }
         stop(client, false);
-        String problem = aimProblem(client);
+        String problem = aimProblem(client, false);
         if (problem != null) {
             say(client, problem);
             return false;
         }
+        client.player.setYaw(Math.round(client.player.getYaw()));
+        client.player.setPitch(Math.round(client.player.getPitch()));
         mode = next;
         playerName = name;
         previous = null;
@@ -433,9 +435,11 @@ public final class GameBotClient implements ClientModInitializer {
         return true;
     }
 
-    private String aimProblem(MinecraftClient client) {
+    private String aimProblem(MinecraftClient client) { return aimProblem(client, true); }
+
+    private String aimProblem(MinecraftClient client, boolean requireWholeAngles) {
         if (client.options.smoothCameraEnabled) return "Disable smooth camera for whole-degree aim.";
-        if (!MouseQuantizer.nearWhole(client.player.getYaw()) || !MouseQuantizer.nearWhole(client.player.getPitch()))
+        if (requireWholeAngles && (!MouseQuantizer.nearWhole(client.player.getYaw()) || !MouseQuantizer.nearWhole(client.player.getPitch())))
             return "Start with whole-degree yaw and pitch. Arena spawns are rounded automatically.";
         boolean spyglass = client.options.getPerspective().isFirstPerson() && client.player.isUsingSpyglass();
         double scale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
