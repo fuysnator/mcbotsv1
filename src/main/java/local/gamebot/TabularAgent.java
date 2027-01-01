@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 
 /** Small, persistent, epsilon-greedy Q learner. No Minecraft dependencies. */
 public final class TabularAgent {
@@ -19,8 +20,9 @@ public final class TabularAgent {
                          boolean jump, boolean sprint, boolean attack, boolean use) {}
 
     public static final List<Action> ACTIONS = makeActions();
+    private static final int V13_ACTION_COUNT = 54;
     private static final double ALPHA = 0.18;
-    private static final double GAMMA = 0.94;
+    private static final double GAMMA = 0.97;
     private static final int REPLAY_CAPACITY = 12000;
     private static final int REPLAY_WARMUP = 32;
     private record Experience(String state, int action, double reward, String next, boolean terminal, boolean[] allowed) {}
@@ -92,7 +94,32 @@ public final class TabularAgent {
             for (float pitch : new float[] {-3, 3})
                 actions.add(new Action(0, 0, yaw, pitch, false, false, false, false));
         }
-        return List.copyOf(actions);
+        // Keep the original indices intact so saved policies can be extended in place.
+        if (actions.size() != V13_ACTION_COUNT) throw new IllegalStateException("Legacy action count changed");
+        var combined = new LinkedHashSet<>(actions);
+        float[][] turns = {{0, 0}, {-3, 0}, {3, 0}, {-9, 0}, {9, 0}, {0, -3}, {0, 3},
+            {-3, -3}, {-3, 3}, {3, -3}, {3, 3}};
+        for (int forward : new int[] {-1, 0, 1}) {
+            for (int strafe : new int[] {-1, 0, 1}) {
+                for (float[] turn : turns) {
+                    for (boolean attack : new boolean[] {false, true}) {
+                        combined.add(new Action(forward, strafe, turn[0], turn[1], false, false, attack, false));
+                    }
+                }
+            }
+        }
+        for (int strafe : new int[] {-1, 0, 1}) {
+            for (float yaw : new float[] {-3, 0, 3}) {
+                for (boolean attack : new boolean[] {false, true}) {
+                    combined.add(new Action(1, strafe, yaw, 0, true, false, attack, false));
+                    combined.add(new Action(1, strafe, yaw, 0, false, true, attack, false));
+                }
+            }
+        }
+        var expanded = new ArrayList<>(actions);
+        var seen = new LinkedHashSet<>(actions);
+        for (Action action : combined) if (seen.add(action)) expanded.add(action);
+        return List.copyOf(expanded);
     }
 
     public double epsilon() {
@@ -160,6 +187,15 @@ public final class TabularAgent {
             if (guided != null && random.nextDouble() < 0.35) {
                 List<Integer> preferred = candidates(swordOnly, guided);
                 return preferred.get(random.nextInt(preferred.size()));
+            }
+            // Give combined controls enough practice even when an older policy favors single actions.
+            if (swordOnly && random.nextDouble() < 0.4) {
+                List<Integer> combined = new ArrayList<>();
+                for (int i : candidates) {
+                    Action a = ACTIONS.get(i);
+                    if ((a.forward() != 0 || a.strafe() != 0) && (a.yaw() != 0 || a.pitch() != 0)) combined.add(i);
+                }
+                if (!combined.isEmpty()) return combined.get(random.nextInt(combined.size()));
             }
             return candidates.get(random.nextInt(candidates.size()));
         }
@@ -287,7 +323,8 @@ public final class TabularAgent {
             if (loadedDecisions < 0) throw new NumberFormatException();
             for (int i = 1; i < lines.size(); i++) {
                 String[] fields = lines.get(i).split("\t");
-                if (fields.length != ACTIONS.size() + 1 && fields.length != 21 && fields.length != 31 && fields.length != 38)
+                if (fields.length != ACTIONS.size() + 1 && fields.length != V13_ACTION_COUNT + 1
+                    && fields.length != 21 && fields.length != 31 && fields.length != 38)
                     throw new NumberFormatException();
                 double[] row = new double[ACTIONS.size()];
                 for (int j = 0; j < fields.length - 1; j++) {

@@ -44,7 +44,9 @@ public final class MouseQuantizer {
     /** Splits a count into whole-count pieces whose sum is the original count. */
     public static int portion(int count, int tick, int ticks) {
         int magnitude = Math.abs(count);
-        int part = magnitude * (tick + 1) / ticks - magnitude * tick / ticks;
+        // Apply the first available increment immediately, including for a one-unit turn.
+        int part = (magnitude * (tick + 1) + ticks - 1) / ticks
+            - (magnitude * tick + ticks - 1) / ticks;
         return count < 0 ? -part : part;
     }
 }

@@ -48,7 +48,7 @@ public final class GameBotClient implements ClientModInitializer {
     private record HitSample(LivingEntity target, float health, double distance, float charge,
                              boolean critical, long tick) {}
 
-    private static final int STEP_TICKS = 4;
+    private static final int STEP_TICKS = DuelTiming.STEP_TICKS;
     private final TabularAgent agent = new TabularAgent(new Random());
     private final DecisionHud hud = new DecisionHud();
     private final Set<Long> visited = new HashSet<>();
@@ -412,8 +412,7 @@ public final class GameBotClient implements ClientModInitializer {
                 mode == Mode.DUEL ? DuelAim.explorationActions(allowed, current.aim) : null);
             previous = current;
             var action = TabularAgent.ACTIONS.get(actionIndex);
-            DecisionPayload decision = agent.describe(previousState, actionIndex, (float) lastReward, mode == Mode.DUEL, allowed);
-            if (hud.enabled()) hud.accept(decision);
+            if (hud.enabled()) hud.accept(agent.describe(previousState, actionIndex, (float) lastReward, mode == Mode.DUEL, allowed));
             boolean spyglass = client.options.getPerspective().isFirstPerson()
                 && client.player.isUsingSpyglass();
             mouseScale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
@@ -551,7 +550,7 @@ public final class GameBotClient implements ClientModInitializer {
     private void settle(Observation current, boolean terminal, double bonus) {
         if (previous == null) return;
         collectHitBonuses();
-        double reward = -0.01 + bonus + hitBonuses;
+        double reward = -0.01 * STEP_TICKS / 4.0 + bonus + hitBonuses;
         hitBonuses = 0;
         reward -= Math.max(0, previous.health - current.health) * 1.2;
         if (mode != Mode.DUEL) {
@@ -580,7 +579,7 @@ public final class GameBotClient implements ClientModInitializer {
         if (mode == Mode.DUEL) {
             reward += DuelPolicy.pursuitReward(previous.combatRange, current.combatRange, swordCycle.phase());
             reward += DuelAim.improvement(previous.aim, current.aim, mouseStep, aimAssist);
-            if (current.aim != null && current.aim.aimed()) reward += 0.15;
+            if (current.aim != null && current.aim.aimed()) reward += 0.15 * STEP_TICKS / 4.0;
             reward += swordCycle.step(current.combatRange, current.charge, STEP_TICKS);
         }
         lastReward = reward;

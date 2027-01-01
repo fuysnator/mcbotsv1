@@ -332,8 +332,8 @@ final class SelfPlay {
             }
             if (a.result < 0 && a.deadline >= 0 && server.getTicks() >= a.deadline) a.result = 2;
             if (a.result < 0) {
-                a.brainA.tick(a.a, a.b);
-                if (a.result < 0) a.brainB.tick(a.b, a.a);
+                a.brainA.tick(a.a, a.b, false);
+                if (a.result < 0) a.brainB.tick(a.b, a.a, false);
             }
             if (a.result >= 0) complete(server, a);
             collect(a);

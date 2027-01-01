@@ -18,11 +18,11 @@ public final class SwordCycle {
         }
         double reward = 0;
         if (range < 2.5) {
-            reward -= 0.6 + Math.min(1.0, 2.5 - range) * 0.4;
+            reward -= (0.6 + Math.min(1.0, 2.5 - range) * 0.4) * ticks / 4.0;
             nearTicks = 0;
         } else if (range <= 3.05) {
             nearTicks += ticks;
-            if (nearTicks > 8) reward -= Math.min(0.4, 0.08 * (nearTicks - 8) / 4.0);
+            if (nearTicks > 8) reward -= Math.min(0.4, 0.08 * (nearTicks - 8) / 4.0) * ticks / 4.0;
         } else {
             nearTicks = 0;
         }

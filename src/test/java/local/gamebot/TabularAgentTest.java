@@ -56,7 +56,7 @@ public final class TabularAgentTest {
                         if (Double.isFinite(range) && bearing != 9 && action.attack())
                             throw new AssertionError("Attacked without aiming at the player");
                         if (range > 4 && Double.isFinite(range) && bearing >= 2 && bearing <= 4
-                            && ((action.forward() <= 0 && action.yaw() == 0 && action.pitch() == 0) || action.strafe() != 0))
+                            && action.forward() <= 0 && action.yaw() == 0 && action.pitch() == 0 && action.strafe() == 0)
                             throw new AssertionError("Retreat while pursuing");
                     }
                     if (!found) throw new AssertionError("No valid duel actions");
@@ -72,6 +72,16 @@ public final class TabularAgentTest {
         for (int i = 0; i < aimedActions.length; i++)
             canHit |= aimedActions[i] && TabularAgent.ACTIONS.get(i).attack();
         if (!canHit) throw new AssertionError("Aimed sword attacks unavailable");
+        boolean movingLook = false, movingLookHit = false, strafeLook = false;
+        for (int i = 0; i < aimedActions.length; i++) {
+            if (!aimedActions[i]) continue;
+            var a = TabularAgent.ACTIONS.get(i);
+            boolean look = a.yaw() != 0 || a.pitch() != 0;
+            movingLook |= a.forward() != 0 && look;
+            movingLookHit |= a.forward() != 0 && look && a.attack();
+            strafeLook |= a.strafe() != 0 && look;
+        }
+        if (!(movingLook && movingLookHit && strafeLook)) throw new AssertionError("Combined controls unavailable");
         double scale = MouseQuantizer.scale(0.5, false);
         if (Math.abs(scale - 1.0) > 0.000001) throw new AssertionError("Default sensitivity scale");
         if (MouseQuantizer.counts(0.43f, scale) != 3) throw new AssertionError("Whole mouse counts");
@@ -102,6 +112,9 @@ public final class TabularAgentTest {
             for (int tick = 0; tick < 4; tick++) total += MouseQuantizer.portion(count, tick, 4);
             if (total != count) throw new AssertionError("Mouse count distribution");
         }
+        if (MouseQuantizer.portion(1, 0, DuelTiming.STEP_TICKS) != 1
+            || MouseQuantizer.portion(-1, 0, DuelTiming.STEP_TICKS) != -1)
+            throw new AssertionError("Look input should begin immediately");
         TabularAgent agent = new TabularAgent(new Random(7));
         var replayTest = new TabularAgent(new Random(11));
         for (int i = 0; i < 100; i++) replayTest.learn("DUEL,s", 0, 1, "DUEL,n", true);
@@ -139,6 +152,10 @@ public final class TabularAgentTest {
             Files.writeString(file, "gamebot-q-v1\t123\nDUEL,legacy" + "\t0".repeat(37) + "\n");
             restored.load(file);
             if (restored.decisions() != 123) throw new AssertionError("Previous action table did not load");
+            Files.writeString(file, "gamebot-q-v1\t124\nDUEL,legacy\t5" + "\t0".repeat(53) + "\n");
+            restored.load(file);
+            if (restored.decisions() != 124 || restored.choose("DUEL,legacy", false) != 0)
+                throw new AssertionError("1.13 policy indices were not preserved");
         } finally {
             Files.deleteIfExists(file);
             Files.deleteIfExists(directory);

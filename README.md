@@ -2,13 +2,17 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.13.0 mod JAR](dist/minecraft-game-bot-1.13.0.jar) can be installed directly.
+The included [1.14.0 mod JAR](dist/minecraft-game-bot-1.14.0.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.13.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.14.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+
+## Combined controls
+
+The learner can move, strafe, turn, jump, sprint and swing in compatible combinations. It chooses controls every two game ticks and applies look input immediately. Angles still use whole-degree steps. Existing NPC and client Q tables load with their original action indices, and the new combinations learn alongside them. Training may be needed before an older policy favors the new combinations.
 
 Enable cheats in your world or use an operator account on a dedicated server. NPC mode requires only your own Minecraft account.
 

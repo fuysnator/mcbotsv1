@@ -24,21 +24,18 @@ public final class DuelPolicy {
                 allowed[i] = still && Math.signum(a.yaw()) == searchDirection && Math.abs(a.yaw()) >= 24;
                 continue;
             }
-            if (a.attack() && !aimed) continue;
-            if (bearing <= 1 || bearing >= 5) {
-                allowed[i] = still;
-                continue;
-            }
+            if (a.attack() && (!aimed || range > 3.05)) continue;
+            // Turning, strafing and moving can happen together. Avoid advancing blind.
+            if ((bearing <= 1 || bearing >= 5) && !aimed && a.forward() > 0) continue;
             if (range > 4.0 || (range > 3.05 && (phase == SwordCycle.Phase.SEEK || phase == SwordCycle.Phase.READY))) {
-                boolean looking = a.forward() == 0 && a.strafe() == 0 && (a.yaw() != 0 || a.pitch() != 0);
-                allowed[i] = (a.forward() > 0 && a.strafe() == 0 && !a.attack()) || (looking && !a.attack());
+                allowed[i] = a.forward() > 0 || (a.forward() == 0 &&
+                    (a.strafe() != 0 || a.yaw() != 0 || a.pitch() != 0));
                 continue;
             }
             if (range < 2.5 && a.forward() > 0) continue;
-            if (a.forward() < 0 && !(range < 2.5 || (phase == SwordCycle.Phase.EXIT && range <= 3.6))) continue;
-            if (range > 3.05 && a.attack()) continue;
+            if (a.forward() < 0 && !(range < 2.5 || ((phase == SwordCycle.Phase.EXIT || phase == SwordCycle.Phase.RECHARGE) && range <= 3.8))) continue;
             if (phase == SwordCycle.Phase.RECHARGE && range > 3.05 && range <= 3.8
-                && (a.forward() != 0 || a.strafe() != 0 || a.jump() || a.sprint())) continue;
+                && a.forward() > 0) continue;
             allowed[i] = true;
         }
         return allowed;

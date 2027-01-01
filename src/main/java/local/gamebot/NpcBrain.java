@@ -134,6 +134,10 @@ public final class NpcBrain {
     }
 
     public DecisionPayload tick(ArenaNpc bot, ServerPlayerEntity target) {
+        return tick(bot, target, true);
+    }
+
+    public DecisionPayload tick(ArenaNpc bot, ServerPlayerEntity target, boolean describe) {
         if (!running || !bot.isAlive() || target == null || !target.isAlive()
             || bot.getEntityWorld() != target.getEntityWorld()) return null;
         if (step == 0) {
@@ -154,23 +158,21 @@ public final class NpcBrain {
                 + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.yawError(), mouse, aimAssist));
             pitchUnits = MouseQuantizer.wholeUnits(action.pitch(), mouse)
                 + (current.aim == null ? 0 : DuelAim.assistUnits(current.aim.pitchError(), mouse, aimAssist));
+            apply(bot, action);
             if (action.attack()) attack(bot, target);
             if (!running) return null;
-            step = 0;
-            DecisionPayload payload = agent.describe(previousState, actionIndex, (float) lastReward, true, allowed);
-            apply(bot, action);
             step = 1;
-            return payload;
+            return describe ? agent.describe(previousState, actionIndex, (float) lastReward, true, allowed) : null;
         }
         apply(bot, TabularAgent.ACTIONS.get(actionIndex));
-        step = (step + 1) % 4;
+        step = (step + 1) % DuelTiming.STEP_TICKS;
         return null;
     }
 
     private void apply(ArenaNpc bot, TabularAgent.Action action) {
         bot.input(action);
-        double dx = MouseQuantizer.portion(yawUnits, step, 4) * mouse.counts() * scale;
-        double dy = MouseQuantizer.portion(pitchUnits, step, 4) * mouse.counts() * scale;
+        double dx = MouseQuantizer.portion(yawUnits, step, DuelTiming.STEP_TICKS) * mouse.counts() * scale;
+        double dy = MouseQuantizer.portion(pitchUnits, step, DuelTiming.STEP_TICKS) * mouse.counts() * scale;
         bot.changeLookDirection(dx, dy);
         bot.setYaw(Math.round(bot.getYaw()));
         bot.setPitch(Math.round(bot.getPitch()));
@@ -248,11 +250,11 @@ public final class NpcBrain {
     }
 
     private void settle(Observation current, boolean terminal, double bonus) {
-        double reward = -0.01 + bonus + hitReward + DuelPolicy.pursuitReward(previous.range, current.range, cycle.phase())
-            + cycle.step(current.range, current.charge, 4);
+        double reward = -0.01 * DuelTiming.STEP_TICKS / 4.0 + bonus + hitReward + DuelPolicy.pursuitReward(previous.range, current.range, cycle.phase())
+            + cycle.step(current.range, current.charge, DuelTiming.STEP_TICKS);
         hitReward = 0;
         reward += DuelAim.improvement(previous.aim, current.aim, mouse, aimAssist);
-        if (current.aim != null && current.aim.aimed()) reward += 0.15;
+        if (current.aim != null && current.aim.aimed()) reward += 0.15 * DuelTiming.STEP_TICKS / 4.0;
         reward -= Math.max(0, previous.health - current.health) * 1.2;
         lastReward = reward;
         roundCarrots += reward;
