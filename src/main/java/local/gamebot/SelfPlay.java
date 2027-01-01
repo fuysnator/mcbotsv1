@@ -95,9 +95,9 @@ final class SelfPlay {
         }
     }
 
-    SelfPlay(Path file, NpcBrain policy) {
+    SelfPlay(Path file, NpcBrain policy, TrainingHistory history) {
         this.file = file; this.policy = policy;
-        history = new TrainingHistory(file.resolveSibling("gamebot-training-history.tsv"));
+        this.history = history;
     }
 
     void settings(boolean training, int aimAssist, int delay, int timeout) {

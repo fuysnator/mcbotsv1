@@ -4,6 +4,7 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.authlib.GameProfile;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -116,10 +117,13 @@ public final class GameBotArena implements ModInitializer {
             config = server.getSavePath(WorldSavePath.ROOT).resolve("gamebot-arena.properties");
             snapshot = new ArenaSnapshot(server.getSavePath(WorldSavePath.ROOT).resolve("gamebot-arena.nbt"));
             load();
-            npcBrain = new NpcBrain(server.getSavePath(WorldSavePath.ROOT).resolve("gamebot-npc-q.tsv"));
+            var learning = GlobalLearning.open(FabricLoader.getInstance().getConfigDir().resolve("botlearn"),
+                server.getSavePath(WorldSavePath.ROOT));
+            npcBrain = new NpcBrain(learning.model());
             npcBrain.configureLearning(replayUpdates, explorationPercent);
             npcBrain.setAimAssist(aimAssist);
-            selfPlay = new SelfPlay(server.getSavePath(WorldSavePath.ROOT).resolve("gamebot-selfplay.properties"), npcBrain);
+            selfPlay = new SelfPlay(server.getSavePath(WorldSavePath.ROOT).resolve("gamebot-selfplay.properties"),
+                npcBrain, learning.history());
             selfPlay.settings(training, aimAssist, delay, timeout);
             selfPlay.load(server);
         });

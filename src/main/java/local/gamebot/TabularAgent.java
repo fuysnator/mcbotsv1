@@ -119,6 +119,26 @@ public final class TabularAgent {
     public long decisions() { return decisions; }
     public int states() { return values.size(); }
 
+    /** Combine independently trained tables when importing an older world. */
+    public void mergeFrom(TabularAgent other) {
+        long ownSteps = decisions, otherSteps = other.decisions;
+        double weight = (double) Math.max(1, otherSteps) / ((double) Math.max(1, ownSteps) + Math.max(1, otherSteps));
+        for (var entry : other.values.entrySet()) {
+            double[] existing = values.get(entry.getKey());
+            if (existing == null) {
+                values.put(entry.getKey(), entry.getValue().clone());
+                continue;
+            }
+            double[] incoming = entry.getValue();
+            for (int i = 0; i < existing.length; i++) {
+                if (existing[i] == 0) existing[i] = incoming[i];
+                else if (incoming[i] != 0) existing[i] += weight * (incoming[i] - existing[i]);
+            }
+        }
+        decisions = Math.addExact(ownSteps, otherSteps);
+        replays.clear();
+    }
+
     public int choose(String state, boolean training) {
         return choose(state, training, false);
     }

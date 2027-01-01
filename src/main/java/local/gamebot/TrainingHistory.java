@@ -22,6 +22,7 @@ final class TrainingHistory {
     private final Path file;
     private final TreeMap<Long, Point> bins = new TreeMap<>();
     private boolean dirty;
+    private boolean valid = true;
     private long savedMinute = -1;
 
     TrainingHistory(Path file) {
@@ -38,8 +39,16 @@ final class TrainingHistory {
             }
             prune(System.currentTimeMillis() / 1000);
         } catch (IOException | RuntimeException e) {
+            bins.clear();
+            valid = false;
             System.err.println("[BotLearn] Could not load training history: " + e);
         }
+    }
+
+    void mergeFrom(TrainingHistory other) throws IOException {
+        if (!valid || !other.valid) throw new IOException("Cannot merge invalid training history");
+        for (Point p : other.bins.values()) bins.merge(p.time, p, Point::plus);
+        if (!other.bins.isEmpty()) dirty = true;
     }
 
     void add(long seconds, NpcBrain.Metrics delta) {
@@ -65,9 +74,10 @@ final class TrainingHistory {
         return new ArrayList<>(grouped.values());
     }
 
-    void checkpoint(long now, boolean force) {
+    boolean checkpoint(long now, boolean force) {
+        if (!valid) return false;
         long minute = now / 60;
-        if (!dirty || (!force && minute == savedMinute)) return;
+        if (!dirty || (!force && minute == savedMinute)) return true;
         prune(now);
         Path temp = file.resolveSibling(file.getFileName() + ".tmp");
         List<String> lines = new ArrayList<>();
@@ -79,6 +89,7 @@ final class TrainingHistory {
             try { Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE); }
             catch (AtomicMoveNotSupportedException e) { Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING); }
             dirty = false; savedMinute = minute;
-        } catch (IOException e) { System.err.println("[BotLearn] Could not save training history: " + e); }
+            return true;
+        } catch (IOException e) { System.err.println("[BotLearn] Could not save training history: " + e); return false; }
     }
 }

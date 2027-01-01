@@ -2,13 +2,13 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.12.0 mod JAR](dist/minecraft-game-bot-1.12.0.jar) can be installed directly.
+The included [1.13.0 mod JAR](dist/minecraft-game-bot-1.13.0.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.12.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.13.0.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
 
 Enable cheats in your world or use an operator account on a dedicated server. NPC mode requires only your own Minecraft account.
 
@@ -32,7 +32,7 @@ Each round broadcasts both bots' net **carrots** in chat and logs the result to 
 
 Press **O** in the world or run `/gamebot stats` to open the statistics screen. It requests the latest server statistics and explains when no self-play arenas are running or the server lacks the matching channel. Scroll to see every arena, including stopped ones. It shows wins, draws, total and last-round carrots, current and best combos, and coordinates. The key can be rebound in Controls. Install the same mod version on the client and server for the screen.
 
-The **Progress** tab graphs combined self-play carrots, choices, or aim accuracy over 1 hour, 8 hours, 24 hours, or 7 days. Carrots and choices are cumulative within the selected range. Aim accuracy is the fraction of visible-target samples with the crosshair on the target. The Aim summary also shows mean angular error. Hover over the chart to inspect a point. The **Arenas** tab shows individual results. History starts when this version runs and is saved in `gamebot-training-history.tsv` in the world folder. Minute buckets are retained for seven days. Existing older results cannot be reconstructed into a time series.
+The **Progress** tab graphs combined self-play carrots, choices, or aim accuracy over 1 hour, 8 hours, 24 hours, or 7 days. Carrots and choices are cumulative within the selected range. Aim accuracy is the fraction of visible-target samples with the crosshair on the target. The Aim summary also shows mean angular error. Hover over the chart to inspect a point. The **Arenas** tab shows individual results. History is shared across worlds and saved in `config/botlearn/training-history.tsv`. Minute buckets are retained for seven days. Existing older results cannot be reconstructed into a time series.
 
 During exploration, 35% of eligible exploratory choices sample legal look actions that turn toward the observed target. The learner still chooses the action, and ordinary exploration remains available. Aim improvement and keeping the crosshair on the target now earn stronger rewards. Existing policy values remain in use.
 
@@ -42,7 +42,7 @@ Self-play bots default to `larrythegreate1`, `larrythegreate2`, and so on. Remov
 
 A combo is consecutive confirmed hits on the same opponent without a reply, with no more than 20 ticks between hits. The second hit adds 1 carrot, the third adds 2, and the bonus caps at 4 per hit. Receiving successive hits costs 0.5, 1.5, 2.5 carrots and so on, capped at 5 per hit, in addition to the health-loss penalty. A return hit or a gap longer than 20 ticks breaks the streak. Combo state is included in the NPC learner's observations. The new state keys start fresh while older Q values remain saved.
 
-The existing `/botlearn delay <seconds>`, `timeout <seconds>`, `learn on/off`, `learn replay`, `learn explore` and `learn aimassist` settings also apply to self-play. Self-play repeats independently of the human duel's `auto` setting. Arena definitions and totals are saved in `gamebot-selfplay.properties` in the world folder. Running arenas resume on a normal server restart. The shared policy is saved in `gamebot-npc-q.tsv`.
+The existing `/botlearn delay <seconds>`, `timeout <seconds>`, `learn on/off`, `learn replay`, `learn explore` and `learn aimassist` settings also apply to self-play. Self-play repeats independently of the human duel's `auto` setting. Arena definitions and totals are saved in `gamebot-selfplay.properties` in the world folder. Running arenas resume on a normal server restart. The shared policy is saved in `config/botlearn/npc-q.tsv`.
 
 For overnight training, keep the world/server ticking. Single-player can pause when a menu is open or the window loses focus. On a dedicated server, ensure it remains ticking when empty. Active arenas force-load their chunks and release their own chunk tickets when stopped. Up to 32 arenas can run at once. Start with a few and watch server TPS before adding more. Every fight produces a chat message.
 
@@ -124,7 +124,9 @@ For a fixed arena, select two opposite block corners in the same dimension with 
 
 The saved region is restored on each reset, including block-entity data. Dropped items and projectiles inside the region are removed. This can overwrite blocks and container contents. Use `/botlearn arena off` to disable terrain restoration and `/botlearn arena on` to re-enable it. Other entities, weather, and world time are not reset.
 
-Arena settings and the optional snapshot are saved in the world folder. NPC learning is saved in `gamebot-npc-q.tsv` in that folder. To start over, stop the world or server and remove that file. Local player learning uses `config/gamebot-q.tsv` in the client profile.
+Arena settings and the optional snapshot stay in the world folder. NPC learning is shared across worlds in `config/botlearn/npc-q.tsv` in the Minecraft instance or server folder. Training history is stored in `config/botlearn/training-history.tsv`. Local player control uses the separate, instance-wide `config/gamebot-q.tsv`.
+
+On first use, BotLearn imports older `gamebot-npc-q.tsv` and `gamebot-training-history.tsv` files from the instance's `saves` folders, or from the current dedicated world. Original files remain in place. Overlapping Q-values are combined using the old models' decision counts as weights, and pre-merge global models are backed up in `config/botlearn`. Imported world paths are recorded to avoid importing them twice. To reset global learning, stop Minecraft or the server and back up the `config/botlearn` folder before removing it. Old world files will be imported again if left in place.
 
 ## Learning
 
