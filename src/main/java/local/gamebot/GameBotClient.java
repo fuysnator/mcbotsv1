@@ -471,10 +471,10 @@ public final class GameBotClient implements ClientModInitializer {
         boolean spyglass = client.options.getPerspective().isFirstPerson() && client.player.isUsingSpyglass();
         double scale = MouseQuantizer.scale(client.options.getMouseSensitivity().getValue(), spyglass);
         if (scale != lastScale) {
-            mouseStep = MouseQuantizer.tenthStep(scale);
+            mouseStep = MouseQuantizer.controlStep(scale);
             lastScale = scale;
         }
-        return mouseStep == null ? "This sensitivity has no compatible 0.1-degree mouse step. Try default (100%) sensitivity." : null;
+        return mouseStep == null ? "This sensitivity cannot produce a usable mouse step." : null;
     }
 
     private void stop(MinecraftClient client, boolean announce) {

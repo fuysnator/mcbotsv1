@@ -32,6 +32,31 @@ public final class MouseQuantizer {
         return null;
     }
 
+    /**
+     * Whole-count step for any sensitivity. Prefers an exact tenth-degree step and
+     * otherwise picks the closest one so custom sensitivity settings stay usable.
+     */
+    public static TenthStep controlStep(double scale) {
+        TenthStep exact = tenthStep(scale);
+        if (exact != null || !(scale > 0) || !Double.isFinite(scale)) return exact;
+        int bestCounts = 0;
+        float bestDegrees = 0;
+        double bestError = Double.POSITIVE_INFINITY;
+        for (int counts = 1; counts <= 8192; counts++) {
+            float angle = (float) (counts * scale) * 0.15F;
+            if (angle > 24.00001F) break;
+            float degrees = snap(angle);
+            if (degrees <= 0) continue;
+            double error = Math.abs(angle - degrees);
+            if (error < bestError) {
+                bestError = error;
+                bestCounts = counts;
+                bestDegrees = degrees;
+            }
+        }
+        return bestCounts > 0 ? new TenthStep(bestCounts, bestDegrees) : null;
+    }
+
     public static int tenthUnits(float degrees, TenthStep step) {
         int units = Math.round(Math.abs(degrees) / step.degrees());
         return degrees < 0 ? -units : units;

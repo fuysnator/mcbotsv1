@@ -159,6 +159,12 @@ public final class TabularAgentTest {
             throw new AssertionError("Default tenth-degree step");
         if (MouseQuantizer.tenthUnits(24, whole) != 80 || MouseQuantizer.tenthUnits(-15, whole) != -50)
             throw new AssertionError("Tenth-degree action units");
+        var customScale = MouseQuantizer.scale(0.37, false);
+        var customStep = MouseQuantizer.controlStep(customScale);
+        if (customStep == null || customStep.counts() < 1 || customStep.degrees() <= 0)
+            throw new AssertionError("Custom sensitivity step");
+        if (Math.abs(customStep.counts() * customScale * 0.15 - customStep.degrees()) > 0.001)
+            throw new AssertionError("Custom sensitivity step accuracy");
         if (!MouseQuantizer.nearTenth(-20.1f) || MouseQuantizer.nearTenth(-20.21f)
             || Math.abs(MouseQuantizer.snap(-20.21f) + 20.2f) > 1e-5)
             throw new AssertionError("Tenth-degree rotation validation");
