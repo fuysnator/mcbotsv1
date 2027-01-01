@@ -123,9 +123,9 @@ public final class TabularAgentTest {
                         if (action.use()) throw new AssertionError("Duel used an item");
                         if (Double.isFinite(range) && bearing != 9 && action.attack())
                             throw new AssertionError("Attacked without aiming at the player");
-                        if (range > 4 && Double.isFinite(range) && bearing >= 2 && bearing <= 4
-                            && action.forward() <= 0 && action.yaw() == 0 && action.pitch() == 0 && action.strafe() == 0)
-                            throw new AssertionError("Retreat while pursuing");
+                        if (range > 4 && Double.isFinite(range) && bearing != 9
+                            && (action.forward() < 0 || action.strafe() != 0))
+                            throw new AssertionError("Orbit while pursuing");
                     }
                     if (!found) throw new AssertionError("No valid duel actions");
                     if (!headFound || !bodyFound) throw new AssertionError("Missing split decision");
@@ -136,6 +136,20 @@ public final class TabularAgentTest {
             || DuelPolicy.pursuitReward(7, 6, SwordCycle.Phase.SEEK)
                 <= DuelPolicy.pursuitReward(6, 7, SwordCycle.Phase.SEEK))
             throw new AssertionError("Pursuit rewards");
+        for (int bearing : new int[] {0, 1, 2, 3, 4, 5, 6}) {
+            var closing = DuelDecisions.split(pursuit.options(bearing, 5, SwordCycle.Phase.SEEK, false), true).body();
+            boolean forward = false, idle = false;
+            for (int i = 0; i < closing.length; i++) if (closing[i]) {
+                var action = TabularAgent.ACTIONS.get(i);
+                if (action.strafe() != 0 || action.forward() < 0) throw new AssertionError("Wide orbit allowed");
+                forward |= action.forward() > 0;
+                idle |= action.forward() == 0;
+            }
+            if (idle != (bearing != 3) || forward != (bearing >= 2 && bearing <= 4)) throw new AssertionError("Approach alignment");
+        }
+        if (DuelPolicy.pursuitReward(6, 6, SwordCycle.Phase.SEEK) >= 0
+            || DuelPolicy.pursuitReward(6, 5, SwordCycle.Phase.SEEK) <= 0)
+            throw new AssertionError("Orbit time cost");
         boolean[] aimedActions = pursuit.options(3, 2.9, SwordCycle.Phase.SEEK, true);
         boolean canHit = false;
         for (int i = 0; i < aimedActions.length; i++)
