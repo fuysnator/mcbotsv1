@@ -104,6 +104,7 @@ public final class GameBotArena implements ModInitializer {
     private String cornerWorld = "";
     private Path config;
     private LearningProfiles profiles;
+    private final ProfileExports profileExports = new ProfileExports();
     private ArenaSnapshot snapshot;
     private final Set<UUID> viewers = new HashSet<>();
     private DecisionPayload latest;
@@ -114,6 +115,7 @@ public final class GameBotArena implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(SelfPlayStatsPayload.ID, SelfPlayStatsPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(SelfPlayHistoryPayload.ID, SelfPlayHistoryPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(ProfilePayload.ID, ProfilePayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(ProfileChunk.ID, ProfileChunk.CODEC);
         PayloadTypeRegistry.playC2S().register(ProfileRequest.ID, ProfileRequest.CODEC);
         PayloadTypeRegistry.playC2S().register(SelfPlayRequestPayload.ID, SelfPlayRequestPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(SelfPlayRequestPayload.ID, (payload, context) -> {
@@ -155,6 +157,7 @@ public final class GameBotArena implements ModInitializer {
             despawn(server);
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            profileExports.closeAll();
             active = false;
             resetAt = -1;
             viewers.clear();
@@ -215,6 +218,7 @@ public final class GameBotArena implements ModInitializer {
             if (selfPlay != null) selfPlay.join(handler.player);
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            profileExports.close(handler.player.getUuid());
             viewers.remove(handler.player.getUuid());
             if (active && participant(handler.player)) halt(server);
         });
@@ -412,6 +416,18 @@ public final class GameBotArena implements ModInitializer {
 
     private void handleProfileRequest(ServerPlayerEntity player, ProfileRequest request) {
         if (profiles == null || npcBrain == null) return;
+        if (request.action().equals("export")) {
+            if (!ServerPlayNetworking.canSend(player, ProfileChunk.ID)) return;
+            try {
+                ServerPlayNetworking.send(player, profileExports.next(player.getUuid(), request.name(), request.timeout(), profiles, npcBrain, profileSettings()));
+            } catch (IOException | IllegalArgumentException e) {
+                profileExports.close(player.getUuid());
+                System.err.println("[BotLearn] Profile export failed: " + e);
+                String error = e instanceof IllegalArgumentException ? e.getMessage() : "Could not export the profile. Check the server log.";
+                ServerPlayNetworking.send(player, new ProfileChunk(request.name(), 0, 0, new byte[0], error));
+            }
+            return;
+        }
         try {
             switch (request.action()) {
                 case "create", "select" -> {

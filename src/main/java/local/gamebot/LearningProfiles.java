@@ -68,6 +68,34 @@ final class LearningProfiles {
         return id;
     }
 
+    String importArchive(String sourceName, Path archive) throws IOException {
+        String source = normalize(sourceName);
+        List<String> existing = names();
+        if (existing.size() >= 32) throw new IOException("Maximum of 32 profiles reached.");
+        String base = ("server-" + source);
+        base = base.substring(0, Math.min(24, base.length()));
+        String id = base;
+        for (int n = 2; existing.contains(id); n++) {
+            String suffix = "-" + n;
+            id = base.substring(0, Math.min(base.length(), 24 - suffix.length())) + suffix;
+        }
+        Path staging = Files.createTempDirectory(root.resolve("profiles"), ".import-");
+        try {
+            Properties settings = ProfileArchive.read(archive, staging.resolve(modelName));
+            write(staging.resolve("settings.properties"), settings);
+            try { Files.move(staging, directory(id), StandardCopyOption.ATOMIC_MOVE); }
+            catch (AtomicMoveNotSupportedException e) { Files.move(staging, directory(id)); }
+            return id;
+        } finally {
+            if (Files.exists(staging)) {
+                try (var files = Files.list(staging)) {
+                    for (Path file : files.toList()) Files.deleteIfExists(file);
+                }
+                Files.deleteIfExists(staging);
+            }
+        }
+    }
+
     void activate(String id) throws IOException {
         if (!names().contains(id)) throw new IOException("Unknown profile.");
         Properties p = new Properties(); p.setProperty("active", id);

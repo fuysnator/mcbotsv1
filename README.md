@@ -2,13 +2,13 @@
 
 Open-source Minecraft Fabric training mod. Contributions are welcome through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
-The included [1.29.2 mod JAR](dist/minecraft-game-bot-1.29.2.jar) can be installed directly.
+The included [1.29.3 mod JAR](dist/minecraft-game-bot-1.29.3.jar) can be installed directly.
 
 A sword-duel training mod for **Minecraft Java Edition 1.21.11** using Fabric and Java 21. The default opponent is a server-side NPC player. The bot learns from movement, look and attack actions, and the arena controller handles round resets.
 
 ## Install
 
-Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.29.2.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
+Install Fabric Loader 0.18.6 or newer, Fabric API for 1.21.11, and `minecraft-game-bot-1.29.3.jar` in your `mods` folder. Remove older Game Bot JARs first. For the NPC arena on a dedicated server, install the mod and Fabric API on the server as well. The client controls below only need the client mod.
 
 Repeated clicks now incur escalating carrot penalties. Uncharged attempts cost 1.5–3.5 carrots, with up to 3 additional carrots for rapid repeats. Confirmed hits no longer refund the click penalty.
 
@@ -35,6 +35,8 @@ Both client and NPC learners use short-term opponent motion estimates to adjust 
 ## Learning profiles
 
 Run `/botlearn profiles` as an operator to open the NPC and self-play profile manager. For client-controlled gameplay, use `/gamebot profiles` for a separate local profile manager. Both require the mod on the relevant side.
+
+To copy a trained server profile into GameBot, install the same mod version on both sides, join as an operator, and open `/botlearn profiles`. Click **Import** beside the desired profile. The client receives a snapshot of the Q table, neural weights when present, and shared settings. It selects the new `server-…` profile automatically. Existing client profiles remain intact, and later server training requires another import. Server history, curriculum and arena statistics stay on the server. Transfers support profiles up to 64 MiB uncompressed.
 
 Create a named profile to start with an empty learner and a separate history. Select `default` to return to the existing learning, or select any other saved profile. Switching saves the current model first and affects all NPC arenas on the server. Profile settings include learning, replay, exploration, aim assist and smoothing. The server GUI also includes round delay and timeout. Click a slider to set it, then **Apply**. Arena win totals remain attached to their world.
 

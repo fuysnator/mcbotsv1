@@ -80,6 +80,10 @@ public final class NpcBrain {
     public void flush() { save(); }
     Path modelPath() { return modelOwner.model; }
     void saveCheckpoint(Path path) throws IOException { modelOwner.agent.save(path); }
+    void exportPolicy(Path path) throws IOException {
+        if (!modelOwner.canSave) throw new IOException("The current policy could not be loaded.");
+        saveCheckpoint(path);
+    }
     SkillScores.Snapshot skillScores() { return skills.snapshot(); }
     void setOpponent(int drill, TabularAgent frozen) { this.drill = drill; this.frozen = frozen; }
     void setNeural(boolean enabled) { modelOwner.agent.setNeuralEnabled(enabled); }

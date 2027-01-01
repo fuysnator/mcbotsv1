@@ -15,6 +15,7 @@ final class ProfileScreen extends Screen {
     private static final int TEAL = 0xFF52C7B8, WHITE = 0xFFE8EEF5, DARK = 0xFF354454;
     private ProfilePayload data;
     private final Consumer<ProfileRequest> localRequest;
+    private final Consumer<String> importRequest;
     private TextFieldWidget name;
     private int page, scroll;
     private boolean training, neural, curriculum;
@@ -25,10 +26,14 @@ final class ProfileScreen extends Screen {
     private final String[] labels = {"Replay updates", "Exploration", "Aim assist", "Smoothing", "Round delay", "Timeout"};
     private final int[] min = {0, -1, 0, 0, 0, 0}, max = {16, 100, 100, 100, 30, 1800};
 
-    ProfileScreen(ProfilePayload data) { this(data, null); }
+    ProfileScreen(ProfilePayload data) { this(data, null, null); }
     ProfileScreen(ProfilePayload data, Consumer<ProfileRequest> localRequest) {
-        super(Text.literal("BotLearn profiles")); this.localRequest = localRequest; update(data);
+        this(data, localRequest, null);
     }
+    ProfileScreen(ProfilePayload data, Consumer<ProfileRequest> localRequest, Consumer<String> importRequest) {
+        super(Text.literal("BotLearn profiles")); this.localRequest = localRequest; this.importRequest = importRequest; update(data);
+    }
+    void notice(String text) { message = text; }
     void update(ProfilePayload p) {
         data = p; training = p.training(); neural = p.neural(); curriculum = p.curriculum(); focus = p.focus();
         values[0] = p.replay(); values[1] = p.explore(); values[2] = p.aim();
@@ -79,6 +84,7 @@ final class ProfileScreen extends Screen {
                 d.fill(l, y + 21, r, y + 22, DARK);
                 if (active) d.fill(l, y, l + 3, y + 22, TEAL);
                 text(d, id, l + 9, y + 7, active ? TEAL : WHITE);
+                if (importRequest != null) button(d, "Import", r - 127, y + 1, 64, false);
                 button(d, active ? "Active" : "Select", r - 59, y + 1, 57, active);
                 y += 25;
             }
@@ -164,7 +170,12 @@ final class ProfileScreen extends Screen {
             }
             if (y >= 52 && y < height - 65 && x >= l && x < r) {
                 int index = (y - 54 + scroll) / 25;
-                if (index >= 0 && index < data.names().size()) { send("select", data.names().get(index)); return true; }
+                if (index >= 0 && index < data.names().size()) {
+                    String id = data.names().get(index);
+                    if (importRequest != null && x >= r - 127 && x < r - 63) importRequest.accept(id);
+                    else send("select", id);
+                    return true;
+                }
             }
         } else if (page == 1) {
             if (y >= 52 && y < 72 && x >= l && x < r) {

@@ -11,6 +11,7 @@ final class LearningProfilesTest {
         try {
             var profiles = new LearningProfiles(root);
             var original = new TabularAgent(new Random(1));
+            original.setNeuralEnabled(true);
             original.choose("old-state", true);
             original.save(profiles.model("default"));
             String fresh = profiles.create("Practice");
@@ -28,6 +29,22 @@ final class LearningProfilesTest {
             catch (IllegalArgumentException expected) { }
             try { profiles.create("practice"); throw new AssertionError("Duplicate accepted"); }
             catch (IllegalArgumentException expected) { }
+            var archive = root.resolve("snapshot.zip");
+            settings.setProperty("curriculum", "true");
+            ProfileArchive.write(archive, profiles.model("default"), settings);
+            String imported = reopened.importArchive("default", archive);
+            var copy = new TabularAgent(new Random(3)); copy.load(reopened.model(imported));
+            if (copy.decisions() != original.decisions() || Files.mismatch(profiles.model("default"), reopened.model(imported)) != -1
+                || Files.mismatch(NeuralValue.sidecar(profiles.model("default")), NeuralValue.sidecar(reopened.model(imported))) != -1
+                || !reopened.settings(imported).getProperty("smooth").equals("72")
+                || reopened.settings(imported).containsKey("curriculum")) throw new AssertionError("Profile import");
+            String second = reopened.importArchive("default", archive);
+            if (second.equals(imported) || !reopened.active().equals("default")) throw new AssertionError("Import overwrote a profile");
+            var invalid = root.resolve("invalid.zip"); Files.writeString(invalid, "not a zip");
+            int count = reopened.names().size();
+            try { reopened.importArchive("broken", invalid); throw new AssertionError("Invalid archive accepted"); }
+            catch (java.io.IOException expected) { }
+            if (reopened.names().size() != count) throw new AssertionError("Failed import left a profile");
         } finally {
             try (var paths = Files.walk(root)) {
                 for (var path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);

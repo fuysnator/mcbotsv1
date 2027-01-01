@@ -62,6 +62,7 @@ public final class GameBotClient implements ClientModInitializer {
     private final Set<Long> visited = new HashSet<>();
     private Path model = FabricLoader.getInstance().getConfigDir().resolve("gamebot-q.tsv");
     private LearningProfiles profiles;
+    private final ProfileDownload profileDownload = new ProfileDownload();
     private final Path learningConfig = FabricLoader.getInstance().getConfigDir().resolve("gamebot-training.properties");
     private Mode mode = Mode.OFF;
     private boolean training = true;
@@ -141,10 +142,11 @@ public final class GameBotClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(SelfPlayHistoryPayload.ID, (payload, context) -> selfPlayHistory = payload);
         ClientPlayNetworking.registerGlobalReceiver(ProfilePayload.ID, (payload, context) -> {
             var client = context.client();
-            if (payload.open()) client.setScreen(new ProfileScreen(payload));
+            if (payload.open()) client.setScreen(new ProfileScreen(payload, null, this::requestProfileImport));
             else if (client.currentScreen instanceof ProfileScreen screen) screen.update(payload);
             selfPlayHistory = null;
         });
+        ClientPlayNetworking.registerGlobalReceiver(ProfileChunk.ID, (payload, context) -> receiveProfileChunk(context.client(), payload));
         ClientPlayNetworking.registerGlobalReceiver(BotCommandPayload.ID, (payload, context) -> {
             if (localControl) return;
             MinecraftClient client = context.client();
@@ -248,6 +250,7 @@ public final class GameBotClient implements ClientModInitializer {
                     }))))));
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            profileDownload.close();
             stop(client, false);
             hud.enable(false);
             selfPlayStats = null;
@@ -331,6 +334,48 @@ public final class GameBotClient implements ClientModInitializer {
         p.setProperty("smooth", "" + smoother.percent());
         p.setProperty("neural", "" + agent.neuralEnabled());
         return p;
+    }
+
+    private void profileNotice(MinecraftClient client, String message) {
+        if (client.currentScreen instanceof ProfileScreen screen) screen.notice(message);
+        say(client, message);
+    }
+
+    private void requestProfileImport(String name) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (profiles == null || !ClientPlayNetworking.canSend(ProfileRequest.ID)) {
+            profileNotice(client, "Profile import is unavailable on this server."); return;
+        }
+        if (profileDownload.name() != null) { profileNotice(client, "A profile import is already in progress."); return; }
+        try {
+            profileDownload.start(name);
+            ClientPlayNetworking.send(ProfileRequest.export(name, 0));
+            profileNotice(client, "Importing " + name + "...");
+        } catch (IOException | IllegalArgumentException e) {
+            profileDownload.close(); profileNotice(client, "Could not start profile import.");
+        }
+    }
+
+    private void receiveProfileChunk(MinecraftClient client, ProfileChunk chunk) {
+        if (profileDownload.name() == null) return;
+        try {
+            if (!profileDownload.accept(chunk)) {
+                ClientPlayNetworking.send(ProfileRequest.export(profileDownload.name(), profileDownload.received()));
+                return;
+            }
+            String imported = profiles.importArchive(profileDownload.name(), profileDownload.file());
+            profileDownload.close();
+            stop(client, false);
+            handleLocalProfile(ProfileRequest.select(imported));
+            if (profiles.active().equals(imported)) {
+                client.setScreen(new ProfileScreen(localSnapshot("Imported and selected: " + imported), this::handleLocalProfile));
+                say(client, "Imported and selected " + imported + ".");
+            } else profileNotice(client, "Imported as " + imported + ". Select it in /gamebot profiles.");
+        } catch (IOException | IllegalArgumentException e) {
+            profileDownload.close();
+            System.err.println("[Game Bot] Profile import failed: " + e);
+            profileNotice(client, "Profile import failed: " + (e.getMessage() == null ? "check the log" : e.getMessage()));
+        }
     }
 
     private void saveLocalProfileSettings() {
@@ -537,6 +582,9 @@ public final class GameBotClient implements ClientModInitializer {
     }
 
     private void tick(MinecraftClient client) {
+        if (profileDownload.expired()) {
+            profileDownload.close(); profileNotice(client, "Profile import timed out. Try again with matching mod versions.");
+        }
         if (openProfilesRequested && client.world != null && client.currentScreen == null) {
             openProfilesRequested = false;
             if (profiles != null) try { client.setScreen(new ProfileScreen(localSnapshot(""), this::handleLocalProfile)); }
